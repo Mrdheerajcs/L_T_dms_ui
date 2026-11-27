@@ -14,6 +14,7 @@ import { BsTrash3Fill } from "react-icons/bs";
 import { IoDocuments } from "react-icons/io5";
 import { HiDocumentArrowUp } from "react-icons/hi2";
 import { Icon } from "@iconify/react";
+import { FaServer } from "react-icons/fa6";
 
 
 import { FcDepartment } from "react-icons/fc";
@@ -76,6 +77,9 @@ function Dashboard() {
   const [branches, setBranches] = useState([]);
   const [selectedBranch, setSelectedBranch] = useState('all');
   const [isBranchLoading, setIsBranchLoading] = useState(false);
+  const [storageStatus, setStorageStatus] = useState(null);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [showStorageModal, setShowStorageModal] = useState(false);
 
   const [showYearPicker, setShowYearPicker] = useState(false);
 
@@ -154,6 +158,29 @@ function Dashboard() {
       console.error("Error fetching employees status:", error);
     }
   };
+
+
+  useEffect(() => {
+    const role = localStorage.getItem("role");
+    if (role !== SYSTEM_ADMIN) return;
+
+    const fetchStorage = async () => {
+      try {
+        setStorageLoading(true);
+        const res = await apiClient.get(`${API_HOST}/api/admin/storage/status`);
+        setStorageStatus(res.data);
+      } catch (err) {
+        console.error("Storage status fetch failed", err);
+      } finally {
+        setStorageLoading(false);
+      }
+    };
+
+    fetchStorage();
+    const interval = setInterval(fetchStorage, 5 * 60 * 1000); // har 5 min
+    return () => clearInterval(interval);
+  }, []);
+
 
   const fetchTopTenFileType = async () => {
     try {
@@ -553,6 +580,31 @@ function Dashboard() {
 
   return (
     <Layout>
+
+      {/* Storage Alert Banner — sirf admin */}
+      {role === SYSTEM_ADMIN && storageStatus?.anyThresholdCrossed && (
+        <div className="w-full bg-red-50 border-l-4 border-red-500 p-3 mb-3 flex items-center justify-between rounded">
+          <div className="flex items-center gap-2">
+            <span className="text-red-600 text-xl">🚨</span>
+            <span className="font-semibold text-red-800">
+              <AutoTranslate>Storage Alert:</AutoTranslate>{" "}
+              {storageStatus.statuses
+                .filter((s) => s.thresholdCrossed)
+                .map((s) => `${s.label} (${s.usedPercent}%)`)
+                .join(", ")}{" "}
+              <AutoTranslate>crossed threshold!</AutoTranslate>
+            </span>
+          </div>
+          <button
+            onClick={() => setShowStorageModal(true)}
+            className="text-sm bg-red-600 text-white px-3 py-1 rounded hover:bg-red-700"
+          >
+            <AutoTranslate>View Details</AutoTranslate>
+          </button>
+        </div>
+      )}
+
+
       <div className="flex flex-col min-h-full w-full bg-slate-100">
         <div className="title">
           <h1><AutoTranslate>Dashboard</AutoTranslate></h1>
@@ -630,6 +682,23 @@ function Dashboard() {
                   <StatBlock title="Trash Documents" value={stats.trashTotalDoc} Icon={BsTrash3Fill} />
                 </div>
               </Link>
+
+              {/* Storage Card */}
+<div 
+  className="gridItems" 
+  onClick={() => setShowStorageModal(true)} 
+  style={{ cursor: "pointer" }}
+>
+  <StatBlock
+    title="Storage Usage"
+    value={
+      storageLoading || !storageStatus?.statuses?.length
+        ? "..."
+        : `${Math.max(...storageStatus.statuses.map(s => s.driveUsedPercent || 0)).toFixed(2)}%`
+    }
+    Icon={FaServer}
+  />
+</div>
             </>
           )}
 
@@ -769,24 +838,24 @@ function Dashboard() {
                 className="w-full border border-gray-300 rounded px-3 py-1.5 shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 cursor-pointer pr-8"
               />
               <span
-  className="absolute inset-y-0 right-3 flex items-center text-gray-500 hover:text-indigo-600 cursor-pointer"
-  onClick={() => setShowYearPicker(prev => !prev)}
->
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    className="h-5 w-5"
-    fill="none"
-    viewBox="0 0 24 24"
-    stroke="currentColor"
-    strokeWidth={2}
-  >
-    <path
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-    />
-  </svg>
-</span>
+                className="absolute inset-y-0 right-3 flex items-center text-gray-500 hover:text-indigo-600 cursor-pointer"
+                onClick={() => setShowYearPicker(prev => !prev)}
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
+                  />
+                </svg>
+              </span>
 
               {showYearPicker && (
                 <div className="absolute z-50 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg p-3 w-56">
@@ -1172,6 +1241,76 @@ function Dashboard() {
           </div>
         </div>
       </div>
+
+{showStorageModal && (
+  <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div className="bg-white rounded-lg shadow-xl w-full max-w-3xl p-6 max-h-[90vh] overflow-y-auto">
+      <div className="flex justify-between items-center mb-4">
+        <h2 className="text-xl font-bold">💾 <AutoTranslate>Storage Status</AutoTranslate></h2>
+        <button onClick={() => setShowStorageModal(false)} className="text-2xl text-gray-500">×</button>
+      </div>
+
+      {storageStatus?.statuses?.map((s) => {
+        // Folder size in GB
+        const folderGB = (s.folderSizeBytes / (1024 ** 3)).toFixed(2);
+        // Drive capacity in GB
+        const driveTotalGB = (s.driveTotalBytes / (1024 ** 3)).toFixed(2);
+        const driveFreeGB = (s.driveFreeBytes / (1024 ** 3)).toFixed(2);
+
+        return (
+          <div key={s.path} className="mb-5 border rounded-lg p-3">
+            {/* Header */}
+            <div className="flex justify-between mb-2">
+              <strong className="text-lg">{s.label}</strong>
+              <span className={
+                s.status === "CRITICAL" ? "text-red-600 font-bold" :
+                s.status === "WARNING" ? "text-orange-500 font-bold" :
+                s.status === "INACCESSIBLE" ? "text-gray-500 font-bold" : "text-green-600 font-bold"
+              }>
+                {s.status} ({s.driveUsedPercent}%)
+              </span>
+            </div>
+
+            {/* Drive usage bar */}
+            {s.status !== "INACCESSIBLE" && (
+              <div className="w-full bg-gray-200 rounded h-3 overflow-hidden mb-2">
+                <div
+                  className={`h-3 ${
+                    s.status === "CRITICAL" ? "bg-red-600" :
+                    s.status === "WARNING" ? "bg-orange-500" : "bg-green-500"
+                  }`}
+                  style={{ width: `${Math.min(s.driveUsedPercent, 100)}%` }}
+                />
+              </div>
+            )}
+
+            {/* Details */}
+            <p className="text-xs text-gray-500 mb-1">
+              📁 {s.path}
+            </p>
+            <p className="text-sm text-gray-700">
+              <strong>Folder Data:</strong>{" "}
+              <span className="text-blue-700 font-semibold">{folderGB} GB</span>
+              {s.status !== "INACCESSIBLE" && (
+                <>
+                  {" | "}
+                  <strong>Drive {s.driveName}</strong> Free:{" "}
+                  <span className="text-gray-800">{driveFreeGB} GB</span> / Total:{" "}
+                  <span className="text-gray-800">{driveTotalGB} GB</span>
+                </>
+              )}
+            </p>
+
+            {/* Error message if any */}
+            {s.errorMessage && (
+              <p className="text-xs text-red-500 mt-1">⚠️ {s.errorMessage}</p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  </div>
+)}
     </Layout>
   );
 }
