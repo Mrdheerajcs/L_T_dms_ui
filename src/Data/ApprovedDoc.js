@@ -27,6 +27,7 @@ import apiClient from "../API/apiClient";
 import FilePreviewModal from "../Components/FilePreviewModal";
 import LoadingComponent from "../Components/LoadingComponent";
 import Popup from "../Components/Popup";
+import PublishToOperatorsButton from "../Components/PublishToOperatorsButton"; // 🆕 operator manuals
 import AutoTranslate from '../i18n/AutoTranslate';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -1784,6 +1785,16 @@ const ApprovedDoc = () => {
                 </div>
               )}
               <div className="headerRight">
+                {/* 🆕 Publish to Operators (ADMIN only) */}
+                {role === SYSTEM_ADMIN && (
+                  <span className="no-print">
+                    <PublishToOperatorsButton
+                      headerId={selectedDoc?.id}
+                      published={!!selectedDoc?.operatorManual}
+                      onMessage={showPopup}
+                    />
+                  </span>
+                )}
                 <button
                   onClick={() => handlePrintReport(selectedDoc?.id)}
                   className="printBtn"

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { API_HOST, SYSTEM_ADMIN, BRANCH_ADMIN, DEPARTMENT_ADMIN, USER } from '../API/apiConfig';
 import apiClient from "../API/apiClient";
 import axios from 'axios';
@@ -26,6 +26,9 @@ import LoadingComponent from '../Components/LoadingComponent';
 import AutoTranslate from '../i18n/AutoTranslate';
 import { useLanguage } from '../i18n/LanguageContext';
 import { translateInstant } from '../i18n/autoTranslator';
+import AdvancedSearchBuilder from '../Components/AdvancedSearchBuilder'; // 🆕 nested search
+import SavedSearchBar from '../Components/SavedSearchBar'; // 🆕 saved + recent searches
+import { newGroup, cleanTree, withIds, countConditions, MAX_CONDITIONS } from '../Components/searchTreeUtils'; // 🆕
 
 const tokenKey = 'tokenKey';
 
@@ -85,6 +88,15 @@ const Search = () => {
   ]);
 
   const [isSearching, setIsSearching] = useState(false);
+
+  // 🆕 Advanced search + saved searches
+  const [searchMode, setSearchMode] = useState('SIMPLE'); // 'SIMPLE' | 'ADVANCED'
+  const [advancedTree, setAdvancedTree] = useState(() => newGroup('AND'));
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+  const [advancedMeta, setAdvancedMeta] = useState(null); // { totalElements, totalPages } while advanced results are shown
+  const lastAdvancedRef = useRef(null); // the search behind the current advanced results (used for page changes)
+  const searchModeRef = useRef('SIMPLE');
+  searchModeRef.current = searchMode;
 
   const [fileNo, setFileNo] = useState("");
   const [title, setTitle] = useState("");
@@ -162,6 +174,9 @@ const Search = () => {
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
       if (e.key === 'Enter') {
+        // 🆕 leave Enter alone in Advanced mode and inside the saved-search panels
+        if (searchModeRef.current === 'ADVANCED') return;
+        if (e.target && e.target.closest && e.target.closest('[data-no-global-enter]')) return;
         e.preventDefault();
         handleSearch();
       }
@@ -398,6 +413,7 @@ const Search = () => {
       setSearchResults(response.data);
       setNoResultsFound(response.data.length === 0);
       setCurrentPage(1);
+      recordSearchHistory('SIMPLE', buildSimpleCriteria()); // 🆕 recent searches
     } catch (error) {
       console.error('Error searching documents:', error);
       showPopup('Failed to search documents. Please try again.');
@@ -406,6 +422,158 @@ const Search = () => {
     }
   };
 
+
+  // ===================== 🆕 Advanced search & saved searches =====================
+  const buildSimpleCriteria = () => ({
+    fileNo,
+    title,
+    subject,
+    version,
+    categoryId,
+    branchId,
+    departmentId,
+    metadata: metadataFilters
+      .filter((m) => m.key && m.value)
+      .map((m) => ({ key: m.key.trim(), value: m.value.trim() })),
+    labels: {
+      categoryId: categoryOptions.find((c) => c.id === categoryId)?.name || '',
+      branchId: branchOptions.find((b) => b.id === branchId)?.name || '',
+      departmentId: departmentOptions.find((d) => d.id === departmentId)?.name || '',
+    },
+  });
+
+  // remembers a search in "Recent searches" (never blocks or breaks the search itself)
+  const recordSearchHistory = async (searchType, criteria) => {
+    try {
+      await apiClient.post(`${DOCUMENTHEADER_API}/saved-searches/history`, { searchType, criteria });
+      setHistoryRefresh((n) => n + 1);
+    } catch (e) {
+      console.warn('Could not record search history', e);
+    }
+  };
+
+  // asks the server for ONE page of an advanced search (pageIndex starts at 0)
+  const fetchAdvancedPage = async (pageIndex, tree) => {
+    try {
+      setIsSearching(true);
+      setNoResultsFound(false);
+
+      const response = await apiClient.post(
+        `${DOCUMENTHEADER_API}/search/advanced`,
+        { root: tree, page: pageIndex, size: itemsPerPage },
+        { headers: { 'Content-Type': 'application/json' } }
+      );
+
+      const data = response.data || {};
+      lastAdvancedRef.current = tree;
+      setSearchResults(data.content || []);
+      setAdvancedMeta({ totalElements: data.totalElements || 0, totalPages: data.totalPages || 0 });
+      setNoResultsFound((data.totalElements || 0) === 0);
+      setCurrentPage(pageIndex + 1);
+      return true;
+    } catch (error) {
+      console.error('Error in advanced search:', error);
+      showPopup(error?.response?.data?.message || 'Failed to run the advanced search. Please try again.');
+      return false;
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const runAdvancedSearch = async () => {
+    if (isSearching) return;
+
+    const tree = cleanTree(advancedTree);
+    if (!tree) {
+      showPopup('Please fill in at least one condition with a value.');
+      return;
+    }
+    if (countConditions(tree) > MAX_CONDITIONS) {
+      showPopup(`Please use at most ${MAX_CONDITIONS} conditions.`);
+      return;
+    }
+
+    setSearchResults([]);
+    const ok = await fetchAdvancedPage(0, tree);
+    if (ok) recordSearchHistory('ADVANCED', tree);
+  };
+
+  // page buttons: advanced results are fetched from the server, simple results are cut on the screen
+  const goToPage = (target) => {
+    const last = calculateTotalPages();
+    const page = Math.max(1, Math.min(target, last || 1));
+    if (page === currentPage) return;
+    if (advancedMeta && lastAdvancedRef.current) {
+      fetchAdvancedPage(page - 1, lastAdvancedRef.current);
+    } else {
+      setCurrentPage(page);
+    }
+  };
+
+  // what is on the screen right now, in the form the server stores it (null = nothing to save)
+  const getCurrentSearch = () => {
+    if (searchMode === 'ADVANCED') {
+      const tree = cleanTree(advancedTree);
+      return tree ? { searchType: 'ADVANCED', criteria: tree } : null;
+    }
+    const c = buildSimpleCriteria();
+    const meaningful =
+      c.fileNo || c.title || c.subject || c.version || c.categoryId ||
+      c.metadata.length > 0 || (userRole === 'ADMIN' && (c.branchId || c.departmentId));
+    return meaningful ? { searchType: 'SIMPLE', criteria: c } : null;
+  };
+
+  // puts a saved / recent search back on the screen (press Search to run it)
+  const loadSavedSearch = ({ searchType, criteria }) => {
+    setSearchResults([]);
+    setNoResultsFound(false);
+    setAdvancedMeta(null);
+
+    if (searchType === 'ADVANCED') {
+      setAdvancedTree(withIds(criteria));
+      setSearchMode('ADVANCED');
+      return;
+    }
+
+    setSearchMode('SIMPLE');
+    setFileNo(criteria.fileNo || '');
+    setTitle(criteria.title || '');
+    setSubject(criteria.subject || '');
+    setVersion(criteria.version || '');
+    setCategoryId(criteria.categoryId ?? null);
+    // branch / department are locked for non-admin users, so only admins get them restored
+    if (userRole === 'ADMIN') {
+      setBranchId(criteria.branchId ?? null);
+      setDepartmentId(criteria.departmentId ?? null);
+    }
+    setMetadataFilters(
+      criteria.metadata && criteria.metadata.length
+        ? criteria.metadata.map((m) => ({ key: m.key, value: m.value }))
+        : [{ key: '', value: '' }]
+    );
+  };
+
+  const switchMode = (mode) => {
+    if (mode === searchMode) return;
+    setSearchMode(mode);
+    setSearchResults([]);
+    setNoResultsFound(false);
+    setAdvancedMeta(null);
+  };
+
+  const modeBtnStyle = (active) => ({
+    background: active ? '#1e3a8a' : '#e2e8f0',
+    color: active ? '#fff' : '#334155',
+    border: 'none',
+    borderRadius: 6,
+    padding: '0 16px',
+    height: 34,
+    width: 'auto',
+    cursor: 'pointer',
+    fontSize: 14,
+    whiteSpace: 'nowrap',
+  });
+  // ===============================================================================
 
   const formatDate = (dateString) => {
     const date = new Date(dateString);
@@ -626,6 +794,7 @@ const Search = () => {
 
   // Add a computed property to get paginated results
   const getPaginatedResults = () => {
+    if (advancedMeta) return searchResults; // server already sent just this page
     const startIndex = (currentPage - 1) * itemsPerPage;
     const endIndex = startIndex + itemsPerPage;
     return searchResults.slice(startIndex, endIndex);
@@ -633,6 +802,7 @@ const Search = () => {
 
   // Calculate total pages based on all search results
   const calculateTotalPages = () => {
+    if (advancedMeta) return advancedMeta.totalPages;
     return Math.ceil(searchResults.length / itemsPerPage);
   };
 
@@ -847,6 +1017,25 @@ const Search = () => {
       )}
 
       <div className="card">
+        {/* 🆕 Simple / Advanced switch + saved & recent searches */}
+        <div data-no-global-enter="true" style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+          <button type="button" style={modeBtnStyle(searchMode === 'SIMPLE')} onClick={() => switchMode('SIMPLE')}>
+            <AutoTranslate>Simple Search</AutoTranslate>
+          </button>
+          <button type="button" style={modeBtnStyle(searchMode === 'ADVANCED')} onClick={() => switchMode('ADVANCED')}>
+            <AutoTranslate>Advanced (AND / OR brackets)</AutoTranslate>
+          </button>
+        </div>
+
+        <SavedSearchBar
+          getCurrentSearch={getCurrentSearch}
+          onLoad={loadSavedSearch}
+          refreshKey={historyRefresh}
+          onMessage={showPopup}
+        />
+
+        {searchMode === 'SIMPLE' && (
+        <>
         {renderSearchFields()}
 
         <div className="metaDataCard">
@@ -910,6 +1099,28 @@ const Search = () => {
             {isSearching ? 'Searching...' : 'Search'}
           </AutoTranslate>
         </button>
+        </>
+        )}
+
+        {/* 🆕 Advanced (nested) search */}
+        {searchMode === 'ADVANCED' && (
+          <>
+            <AdvancedSearchBuilder tree={advancedTree} onChange={setAdvancedTree} isAdmin={userRole === 'ADMIN'} />
+            <button
+              onClick={runAdvancedSearch}
+              disabled={isSearching}
+              className={`rounded-md py-2 px-4 transition duration-300 text-white
+    ${isSearching
+                  ? 'bg-blue-400 cursor-not-allowed'
+                  : 'bg-blue-900 hover:bg-blue-800'
+                }`}
+            >
+              <AutoTranslate>
+                {isSearching ? 'Searching...' : 'Search'}
+              </AutoTranslate>
+            </button>
+          </>
+        )}
 
 
         {/* Search Results Table */}
@@ -1006,7 +1217,7 @@ const Search = () => {
                 <div className="paginationText">
                   <span className="text-sm text-gray-700">
                     <AutoTranslate>
-                      {`Showing ${(currentPage - 1) * itemsPerPage + 1} to ${Math.min(currentPage * itemsPerPage, searchResults.length)} of ${searchResults.length} entries`}
+                      {`Showing ${(currentPage - 1) * itemsPerPage + 1} to ${Math.min(currentPage * itemsPerPage, advancedMeta ? advancedMeta.totalElements : searchResults.length)} of ${advancedMeta ? advancedMeta.totalElements : searchResults.length} entries`}
                     </AutoTranslate>
                   </span>
                   {/* Page Count Info */}
@@ -1019,7 +1230,7 @@ const Search = () => {
                 <div className="paginationBtn">
                   {/* Previous Button */}
                   <button title={`${currentPage === 1 ? "End" : "Previous"}`}
-                    onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
+                    onClick={() => goToPage(currentPage - 1)}
                     disabled={currentPage === 1}
                     className={`${currentPage === 1 ? "cursor-not-allowed" : ""}`}
                   >
@@ -1027,13 +1238,13 @@ const Search = () => {
                   </button>
                   {/* Page Number Buttons */}
                   {getPageNumbers().map((page) => (
-                    <button key={page} onClick={() => setCurrentPage(page)} className={`${currentPage === page ? "active" : ""}`}>
+                    <button key={page} onClick={() => goToPage(page)} className={`${currentPage === page ? "active" : ""}`}>
                       {page}
                     </button>
                   ))}
                   {/* Next Button */}
                   <button title={`${currentPage === calculateTotalPages() ? "End" : "Next"}`}
-                    onClick={() => setCurrentPage((prev) => Math.min(prev + 1, calculateTotalPages()))}
+                    onClick={() => goToPage(currentPage + 1)}
                     disabled={currentPage === calculateTotalPages()}
                     className={`${currentPage === calculateTotalPages() ? "cursor-not-allowed" : ""}`}
                   >

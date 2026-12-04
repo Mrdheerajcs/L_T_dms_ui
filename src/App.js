@@ -72,6 +72,8 @@ const DocumentsUploadReport = React.lazy(() => import("./Pages/ReportsP/Document
 const DocumentRetriveReports = React.lazy(() => import("./Pages/ReportsP/DocumentRetriveReports"));
 const DocumentsTrashedReports = React.lazy(() => import("./Pages/ReportsP/DocumentTrashedReports"));
 const DocumentsAuditReports = React.lazy(() => import("./Pages/ReportsP/DocumentsAuditReports"));
+const OperatorManuals = React.lazy(() => import("./Pages/OperatorManuals"));
+
 
 
 function App() {
@@ -162,6 +164,7 @@ function App() {
                 <Route path="/documents-retrive-report" element={<DocumentRetriveReports />} />
                 <Route path="/documents-trash-report" element={<DocumentsTrashedReports />} />
                 <Route path="/documents-audit-report" element={<DocumentsAuditReports />} />
+                <Route path="/operator-manuals" element={<OperatorManuals />} />
               </Route>
 
               {/* Fallback */}
