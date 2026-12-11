@@ -29,6 +29,10 @@ import LoadingComponent from "../Components/LoadingComponent";
 import Popup from "../Components/Popup";
 import PublishToOperatorsButton from "../Components/PublishToOperatorsButton"; // 🆕 operator manuals
 import AutoTranslate from '../i18n/AutoTranslate';
+import DocContextMenu from "../Components/DocContextMenu"; // 🆕 copy / paste
+import useFavorites from "../Components/useFavorites"; // 🆕 favorites + classifications
+import PasteDialog from "../Components/PasteDialog"; // 🆕 copy / paste
+import { getClipboard, setClipboard, clearClipboard, subscribeClipboard, isArchivedDoc, archivedNotice } from "../Components/docClipboard"; // 🆕 copy / paste
 import { useLanguage } from '../i18n/LanguageContext';
 
 const ApprovedDoc = () => {
@@ -71,6 +75,11 @@ const ApprovedDoc = () => {
   const [confirmDeleteModalVisible, setConfirmDeleteModalVisible] = useState(false);
   const [isDeleteConfirmDisabled, setIsDeleteConfirmDisabled] = useState(false);
   const [popupMessage, setPopupMessage] = useState(null);
+
+  // 🆕 copy / paste
+  const [clipboard, setClipboardState] = useState(getClipboard());
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState(null); // { x, y, doc }
 
   // State for document-level bulk delete
   const [selectedDocuments, setSelectedDocuments] = useState([]);
@@ -1420,6 +1429,107 @@ const ApprovedDoc = () => {
     }
   };
 
+  // ================= 🆕 COPY / PASTE (new code only, nothing above is changed) =================
+  const canMove = role === SYSTEM_ADMIN || role === BRANCH_ADMIN;
+
+  useEffect(() => subscribeClipboard(() => setClipboardState(getClipboard())), []);
+
+  const putOnClipboard = (mode, allDocs) => {
+    if (!allDocs || allDocs.length === 0) return;
+    if (mode === "MOVE" && !canMove) {
+      showPopup("Only an admin or branch admin can move records.", "warning");
+      return;
+    }
+    // 🆕 archived records cannot be copied or moved
+    const archived = allDocs.filter(isArchivedDoc);
+    const docs = allDocs.filter((d) => !isArchivedDoc(d));
+    if (archived.length > 0) {
+      showPopup(archivedNotice(archived), "warning");
+      if (docs.length === 0) return;
+    }
+    setClipboard({
+      mode,
+      kind: "RECORDS",
+      ids: docs.map((d) => d.id),
+      label: docs.length === 1 ? `"${docs[0].title}"` : `${docs.length} records`,
+    });
+    if (archived.length === 0) {
+      showPopup(
+        mode === "MOVE"
+          ? `${docs.length} record(s) cut. Open the destination page and choose Paste.`
+          : `${docs.length} record(s) copied. Choose Paste here to place them.`,
+        "success"
+      );
+    }
+  };
+
+  const putFolderOnClipboard = (doc) => {
+    if (!doc?.categoryMaster?.id) {
+      showPopup("This record has no category (folder).", "warning");
+      return;
+    }
+    setClipboard({
+      mode: "COPY",
+      kind: "FOLDER",
+      folder: {
+        categoryId: doc.categoryMaster.id,
+        categoryName: doc.categoryMaster.name,
+        branchId: doc.branchMaster?.id || null,
+        departmentId: doc.departmentMaster?.id || null,
+      },
+      label: `folder "${doc.categoryMaster.name}" (all approved records)`,
+    });
+    showPopup("Folder copied. Choose Paste here to place a copy of every record in it.", "success");
+  };
+
+  const openPaste = () => {
+    if (!clipboard) {
+      showPopup("Nothing copied yet.", "warning");
+      return;
+    }
+    setPasteOpen(true);
+  };
+
+  const onPasteDone = (result) => {
+    if (result.mode === "MOVE") clearClipboard(); // a cut can only be pasted once
+    fetchDocuments();
+    showPopup(result.summary, result.failedCount > 0 ? "warning" : "success");
+  };
+
+  const onRowContextMenu = (e, doc) => {
+    e.preventDefault();
+    if (!selectedDocuments.some((d) => d.id === doc.id)) setSelectedDocuments([doc]);
+    setCtxMenu({ x: e.clientX, y: e.clientY, doc });
+  };
+
+  const ctxTargets = (doc) =>
+    selectedDocuments.some((d) => d.id === doc.id) ? selectedDocuments : [doc];
+
+  // Ctrl+C / Ctrl+X / Ctrl+V (ignored while typing or while a window is open)
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (["input", "textarea", "select"].includes(tag) || e.target?.isContentEditable) return;
+      if (pasteOpen || isOpen || isModalOpen) return;
+      const key = e.key.toLowerCase();
+      if (key === "c" || key === "x") {
+        if (window.getSelection && window.getSelection().toString()) return; // normal text copy
+        if (selectedDocuments.length === 0) return;
+        e.preventDefault();
+        putOnClipboard(key === "x" ? "MOVE" : "COPY", selectedDocuments);
+      } else if (key === "v" && clipboard) {
+        e.preventDefault();
+        setPasteOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  // 🆕 favorites + classifications (private to each user)
+  const fav = useFavorites({ showPopup });
+  // ================= end of 🆕 COPY / PASTE =================
+
   if (loading) {
     return <LoadingComponent />;
   }
@@ -1437,6 +1547,29 @@ const ApprovedDoc = () => {
           onClose={popupMessage.onClose}
         />
       )}
+
+      {fav.overlays /* 🆕 classify window */}
+      {/* 🆕 right-click menu + paste window */}
+      {ctxMenu && (
+        <DocContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          onClose={() => setCtxMenu(null)}
+          items={[
+            { label: `Copy (${ctxTargets(ctxMenu.doc).length})`, onClick: () => putOnClipboard("COPY", ctxTargets(ctxMenu.doc)) },
+            ...(canMove ? [{ label: `Cut (${ctxTargets(ctxMenu.doc).length})`, onClick: () => putOnClipboard("MOVE", ctxTargets(ctxMenu.doc)) }] : []),
+            { label: "Paste here…", onClick: openPaste, disabled: !clipboard },
+            { separator: true },
+            { label: `Copy whole folder: ${ctxMenu.doc.categoryMaster?.name || "-"}`, onClick: () => putFolderOnClipboard(ctxMenu.doc), disabled: !ctxMenu.doc.categoryMaster },
+          ]}
+        />
+      )}
+      <PasteDialog
+        open={pasteOpen}
+        clipboard={clipboard}
+        onClose={() => setPasteOpen(false)}
+        onDone={onPasteDone}
+      />
 
       <div className="card">
 
@@ -1479,6 +1612,26 @@ const ApprovedDoc = () => {
           </div>
         </div>
 
+        {/* 🆕 Clipboard bar: shows what was copied / cut and lets the user paste */}
+        {clipboard && (
+          <div className="mb-3 p-3 rounded-lg flex items-center justify-between"
+            style={{ background: "#fffbeb", border: "1px solid #fde68a" }}>
+            <span style={{ fontSize: 14, color: "#92400e" }}>
+              📋 <strong>{clipboard.mode === "MOVE" ? "Cut" : "Copied"}:</strong> {clipboard.label}
+            </span>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button type="button" onClick={openPaste}
+                style={{ background: "#4f46e5", color: "#fff", border: "none", borderRadius: 6, padding: "0 14px", height: 32, width: "auto", cursor: "pointer", fontSize: 13, whiteSpace: "nowrap" }}>
+                <AutoTranslate>Paste here…</AutoTranslate>
+              </button>
+              <button type="button" onClick={clearClipboard}
+                style={{ background: "#64748b", color: "#fff", border: "none", borderRadius: 6, padding: "0 14px", height: 32, width: "auto", cursor: "pointer", fontSize: 13, whiteSpace: "nowrap" }}>
+                <AutoTranslate>Clear</AutoTranslate>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Bulk Action Bar - NOW WITH SHARE BUTTON */}
         {selectedDocuments.length > 0 && (
           <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between">
@@ -1489,6 +1642,17 @@ const ApprovedDoc = () => {
               </span>
             </div>
             <div className="flex gap-2">
+              {/* 🆕 Copy / Cut */}
+              <button type="button" onClick={() => putOnClipboard("COPY", selectedDocuments)}
+                style={{ background: "#0f766e", color: "#fff", border: "none", borderRadius: 8, padding: "0 16px", height: 40, width: "auto", cursor: "pointer", whiteSpace: "nowrap" }}>
+                <AutoTranslate>Copy</AutoTranslate>
+              </button>
+              {canMove && (
+                <button type="button" onClick={() => putOnClipboard("MOVE", selectedDocuments)}
+                  style={{ background: "#b45309", color: "#fff", border: "none", borderRadius: 8, padding: "0 16px", height: 40, width: "auto", cursor: "pointer", whiteSpace: "nowrap" }}>
+                  <AutoTranslate>Cut</AutoTranslate>
+                </button>
+              )}
               <button
                 onClick={handleBulkDocumentShare}
                 className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg transition-colors duration-200"
@@ -1517,6 +1681,7 @@ const ApprovedDoc = () => {
           </div>
         )}
 
+        {fav.toolbar /* 🆕 */}
         <div className="table-wrapper">
           <table className="">
             <thead>
@@ -1530,6 +1695,7 @@ const ApprovedDoc = () => {
                     title="Select all documents"
                   />
                 </th>
+                <th className="text-center">{/* 🆕 */}{fav.headCell}</th>
 
                 <th className="text-center">
                   <AutoTranslate>SN</AutoTranslate>
@@ -1578,6 +1744,7 @@ const ApprovedDoc = () => {
                   return (
                     <tr
                       key={doc.id}
+                      onContextMenu={(e) => onRowContextMenu(e, doc)} /* 🆕 right-click menu */
                       className={
                         doc.id === highlightedDocId
                           ? 'bg-yellow-100'
@@ -1594,6 +1761,7 @@ const ApprovedDoc = () => {
                           className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500"
                         />
                       </td>
+                      <td className="text-center">{/* 🆕 */}{fav.cell(doc)}</td>
 
                       <td className="text-center">
                         {(currentPage - 1) * itemsPerPage + index + 1}
@@ -1683,7 +1851,7 @@ const ApprovedDoc = () => {
                 })
               ) : (
                 <tr>
-                  <td colSpan={10} className="text-center">
+                  <td colSpan={11} className="text-center">
                     <AutoTranslate>No data found.</AutoTranslate>
                   </td>
                 </tr>

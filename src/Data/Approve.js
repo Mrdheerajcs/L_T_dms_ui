@@ -20,6 +20,8 @@ import AutoTranslate from '../i18n/AutoTranslate'; // Import AutoTranslate
 import { useLanguage } from '../i18n/LanguageContext'; // Import useLanguage hook
 import Popup from '../Components/Popup';
 import VersionHistoryModal from '../Components/VersionHistoryModal'; // 🆕 version history
+import useDocCopyPaste from '../Components/useDocCopyPaste'; // 🆕 copy / paste
+import useFavorites from "../Components/useFavorites"; // 🆕 favorites + classifications
 
 const Approve = () => {
   // Get language context
@@ -577,6 +579,23 @@ const Approve = () => {
     );
   };
 
+  // ============ 🆕 COPY / PASTE (new code only, approval flow is not touched) ============
+  const [cpSelected, setCpSelected] = useState([]);
+  useEffect(() => { setCpSelected([]); }, [documents, currentPage, itemsPerPage]);
+  const cp = useDocCopyPaste({
+    selectedDocs: cpSelected,
+    setSelectedDocs: setCpSelected,
+    refresh: fetchDocuments,
+    showPopup,
+    blocked: isOpen || isModalOpen || isHistoryOpen || isConfirmModalOpen || isRejectReasonModalOpen,
+  });
+  const cpToggle = (doc) =>
+    setCpSelected((prev) => (prev.some((d) => d.id === doc.id) ? prev.filter((d) => d.id !== doc.id) : [...prev, doc]));
+  const cpAllChecked = paginatedDocuments.length > 0 && paginatedDocuments.every((d) => cpSelected.some((x) => x.id === d.id));
+  // 🆕 favorites + classifications (private to each user)
+  const fav = useFavorites({ showPopup });
+  // ============ end 🆕 ============
+
   if (loading) {
     return <LoadingComponent />;
   }
@@ -595,7 +614,19 @@ const Approve = () => {
         />
       )}
 
+      {cp.overlays /* 🆕 right-click menu + paste window */}
+      {fav.overlays /* 🆕 classify window */}
+
       <div className="card">
+        {/* 🆕 copied / cut bar + Copy / Cut buttons */}
+        {cp.bar}
+        {fav.toolbar /* 🆕 */}
+        {cpSelected.length > 0 && (
+          <div className="mb-3 p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between">
+            <span className="text-blue-700"><AutoTranslate>{cpSelected.length} document(s) selected</AutoTranslate></span>
+            <div style={{ display: "flex", gap: 8 }}>{cp.copyButton}{cp.cutButton}</div>
+          </div>
+        )}
         <div className="grid grid-col-4 mb-4">
           {/* Items Per Page (50%) */}
           <div className="form-group ">
@@ -685,6 +716,12 @@ const Approve = () => {
           <table className="">
             <thead>
               <tr>
+                <th className="text-center">{/* 🆕 */}
+                  <input type="checkbox" checked={cpAllChecked}
+                    onChange={() => setCpSelected(cpAllChecked ? [] : [...paginatedDocuments])}
+                    title="Select all" />
+                </th>
+                <th className="text-center">{/* 🆕 */}{fav.headCell}</th>
                 <th className="text-center">
                   <AutoTranslate>SN</AutoTranslate>
                 </th>
@@ -729,12 +766,17 @@ const Approve = () => {
                 paginatedDocuments.map((doc, index) => (
                   <tr
                     key={doc.id}
+                    onContextMenu={(e) => cp.onRowContextMenu(e, doc)} /* 🆕 */
                     className={
                       doc.id === highlightedDocId
                         ? 'bg-yellow-100'
-                        : ''
+                        : cpSelected.some((d) => d.id === doc.id) ? 'bg-blue-50' : ''
                     }
                   >
+                    <td className="text-center">{/* 🆕 */}
+                      <input type="checkbox" checked={cpSelected.some((d) => d.id === doc.id)} onChange={() => cpToggle(doc)} />
+                    </td>
+                    <td className="text-center">{/* 🆕 */}{fav.cell(doc)}</td>
                     <td className="text-center">
                       {(currentPage - 1) * itemsPerPage + index + 1}
                     </td>
@@ -788,7 +830,7 @@ const Approve = () => {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="12" className="text-center">
+                  <td colSpan="14" className="text-center">
                     <AutoTranslate>No data found.</AutoTranslate>
                   </td>
                 </tr>

@@ -32,6 +32,8 @@ import {
   PrinterIcon,
 } from "@heroicons/react/24/solid";
 import { API_HOST, DOCUMENTHEADER_API, FILETYPE_API } from "../API/apiConfig";
+import useDocCopyPaste from "../Components/useDocCopyPaste"; // 🆕 copy / paste
+import useFavorites from "../Components/useFavorites"; // 🆕 favorites + classifications
 
 const DocumentManagement = ({ fieldsDisabled }) => {
   // Get language context
@@ -1389,6 +1391,23 @@ const DocumentManagement = ({ fieldsDisabled }) => {
 
   const hasApprovedFile = uploadedFilePath?.some(file => file?.status === "APPROVED");
 
+  // ============ 🆕 COPY / PASTE (new code only) ============
+  const [cpSelected, setCpSelected] = useState([]);
+  useEffect(() => { setCpSelected([]); }, [documents, currentPage, itemsPerPage]);
+  const cp = useDocCopyPaste({
+    selectedDocs: cpSelected,
+    setSelectedDocs: setCpSelected,
+    refresh: fetchDocuments,
+    showPopup,
+    blocked: isOpen || isModalOpen || isHistoryOpen || isWaitingRoomModalOpen,
+  });
+  const cpToggle = (doc) =>
+    setCpSelected((prev) => (prev.some((d) => d.id === doc.id) ? prev.filter((d) => d.id !== doc.id) : [...prev, doc]));
+  const cpAllChecked = paginatedDocuments.length > 0 && paginatedDocuments.every((d) => cpSelected.some((x) => x.id === d.id));
+  // 🆕 favorites + classifications (private to each user)
+  const fav = useFavorites({ showPopup });
+  // ============ end 🆕 ============
+
   // ============ LOADING ============
   if (loading) {
     return <LoadingComponent />;
@@ -1409,6 +1428,8 @@ const DocumentManagement = ({ fieldsDisabled }) => {
             onClose={() => setPopupMessage(null)}
           />
         )}
+        {cp.overlays /* 🆕 right-click menu + paste window */}
+        {fav.overlays /* 🆕 classify window */}
         <div ref={formSectionRef} className="">
           {/* ========== DOCUMENT METADATA ========== */}
           <div className="cardLight">
@@ -1963,6 +1984,16 @@ const DocumentManagement = ({ fieldsDisabled }) => {
           </div>
         </div>
 
+        {/* 🆕 copied / cut bar + Copy / Cut buttons */}
+        {cp.bar}
+        {fav.toolbar /* 🆕 */}
+        {cpSelected.length > 0 && (
+          <div className="mb-3 p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between">
+            <span className="text-blue-700"><AutoTranslate>{cpSelected.length} document(s) selected</AutoTranslate></span>
+            <div style={{ display: "flex", gap: 8 }}>{cp.copyButton}{cp.cutButton}</div>
+          </div>
+        )}
+
         {/* ========== SEARCH & TABLE ========== */}
         <div className="data-search-wrapper">
           <div className="form-group flex items-center gap-4">
@@ -1996,6 +2027,12 @@ const DocumentManagement = ({ fieldsDisabled }) => {
           <table>
             <thead>
               <tr>
+                <th className="text-center">{/* 🆕 */}
+                  <input type="checkbox" checked={cpAllChecked}
+                    onChange={() => setCpSelected(cpAllChecked ? [] : [...paginatedDocuments])}
+                    title="Select all" />
+                </th>
+                <th className="text-center">{/* 🆕 */}{fav.headCell}</th>
                 <th className="text-center"><AutoTranslate>SR.</AutoTranslate></th>
                 <th><AutoTranslate>File No</AutoTranslate></th>
                 <th><AutoTranslate>Title</AutoTranslate></th>
@@ -2010,7 +2047,12 @@ const DocumentManagement = ({ fieldsDisabled }) => {
             </thead>
             <tbody>
               {paginatedDocuments.map((doc, index) => (
-                <tr key={doc.id}>
+                <tr key={doc.id} onContextMenu={(e) => cp.onRowContextMenu(e, doc)}
+                  className={cpSelected.some((d) => d.id === doc.id) ? 'bg-blue-50' : ''}>
+                  <td className="text-center">{/* 🆕 */}
+                    <input type="checkbox" checked={cpSelected.some((d) => d.id === doc.id)} onChange={() => cpToggle(doc)} />
+                  </td>
+                  <td className="text-center">{/* 🆕 */}{fav.cell(doc)}</td>
                   <td className="text-center">{(currentPage - 1) * itemsPerPage + index + 1}</td>
                   <td>{doc.fileNo || '--'}</td>
                   <td>{doc.title || '--'}</td>
