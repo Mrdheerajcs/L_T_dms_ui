@@ -14,6 +14,8 @@ import { FiPlus } from "react-icons/fi";
 import { IoIosArrowForward, IoIosArrowBack } from "react-icons/io";
 import { MdOutlineClose } from "react-icons/md";
 import VersionInput from '../Components/VersionInput';
+import MetadataValueInput, { METADATA_TYPES } from '../Components/MetadataValueInput'; // 🆕 metadata types
+import FileMetadataDialog from '../Components/FileMetadataDialog'; // 🆕 file-level metadata
 import VersionHistoryModal from '../Components/VersionHistoryModal'; // 🆕 version history
 
 // Import AutoTranslate components
@@ -116,6 +118,18 @@ const DocumentManagement = ({ fieldsDisabled }) => {
     { id: "", key: "", value: "" }
   ]);
   const [deletedMetaDataIds, setDeletedMetaDataIds] = useState([]);
+
+  // 🆕 FILE-level metadata: rows per uploaded file (key = the file's path + name)
+  const [fileMetaMap, setFileMetaMap] = useState({});
+  const [fileMetaDialog, setFileMetaDialog] = useState(null); // { file, key }
+  const fileMetaKey = (file) => `${file?.path || ""}|${file?.displayName || file?.name || ""}`;
+  // undefined = the user never opened this file's metadata (the server keeps what it has)
+  const fileMetaPayload = (file) => {
+    const rows = fileMetaMap[fileMetaKey(file)];
+    if (rows === undefined) return undefined;
+    return rows.filter((r) => r.key && r.value !== "" && r.value !== null && r.value !== undefined)
+      .map((r) => ({ key: r.key, dataType: r.dataType || "STRING", value: r.value }));
+  };
 
   // 🔒 NEW: lock + version history state
   const lockedDocIdRef = useRef(null);          // id of the document I currently hold
@@ -710,6 +724,11 @@ const DocumentManagement = ({ fieldsDisabled }) => {
   });
 
   // ============ FILE UPLOAD ============
+  // 🆕 true  = after saving a NEW document the form stays open on that document (the old behaviour:
+  //            "Document already created. You can only add new files.")
+  //      false = after saving, the whole form is cleared, ready for the next document
+  const KEEP_DOCUMENT_OPEN_AFTER_SAVE = false;
+
   const handleUploadDocument = async () => {
     if (selectedFiles.length === 0) {
       showPopup("Please select at least one file to upload.", "warning");
@@ -991,6 +1010,7 @@ const DocumentManagement = ({ fieldsDisabled }) => {
         waitingRoomId: file.waitingRoomId || null,
         isWaitingRoomFile: file.isWaitingRoomFile || false,
         displayName: displayName || filePath?.split("/").pop() || 'unknown',
+        metadata: fileMetaPayload(file), // 🆕 file-level metadata
       };
     });
 
@@ -1001,6 +1021,7 @@ const DocumentManagement = ({ fieldsDisabled }) => {
         metadataObject.push({
           id: item.id ?? null,
           key: item.key,
+          dataType: item.dataType || "STRING", // 🆕
           value: item.value
         });
         seenKeys.add(item.key);
@@ -1038,7 +1059,16 @@ const DocumentManagement = ({ fieldsDisabled }) => {
       setUploadedFileNames([]);
       setSelectedFiles([]);
 
-      if (response.data?.response?.documentHeader) {
+      if (!KEEP_DOCUMENT_OPEN_AFTER_SAVE) {
+        // 🆕 reset the whole form for the next document
+        setEditingDoc(null);
+        setHandleEditDocumentActive(false);
+        setDeletedMetaDataIds([]);
+        setFormData({
+          fileNo: "", title: "", subject: "", version: "",
+          category: null, year: null, uploadedFilePaths: [],
+        });
+      } else if (response.data?.response?.documentHeader) {
         setEditingDoc(response.data.response.documentHeader);
         setFormData(prev => ({
           ...prev,
@@ -1053,10 +1083,13 @@ const DocumentManagement = ({ fieldsDisabled }) => {
       }
 
       setDynamicMetadata([{ key: "", value: "" }]);
+      setFileMetaMap({}); // 🆕
       fetchDocuments();
 
       showPopup(
-        "✅ File added successfully! You can add more files with different years.",
+        KEEP_DOCUMENT_OPEN_AFTER_SAVE
+          ? "✅ File added successfully! You can add more files with different years."
+          : "✅ Document saved successfully!",
         "success"
       );
 
@@ -1144,11 +1177,26 @@ const DocumentManagement = ({ fieldsDisabled }) => {
     setUploadedFilePath(existingFiles);
 
     const backendMetadata = doc.metadataList || [];
+
+    // 🆕 rows that belong to a file go to that file, the others stay document metadata
+    const validDetails = (doc.documentDetails || []).filter(detail => detail !== undefined && detail !== null);
+    const loadedFileMeta = {};
+    existingFiles.forEach((f, i) => {
+      const detailId = validDetails[i]?.id;
+      if (detailId == null) return;
+      const rows = backendMetadata
+        .filter(m => m && m.documentDetailsId === detailId)
+        .map(m => ({ key: m.metaKey || '', dataType: m.dataType || 'STRING', value: m.metaValue || '' }));
+      if (rows.length > 0) loadedFileMeta[fileMetaKey(f)] = rows;
+    });
+    setFileMetaMap(loadedFileMeta);
+
     const formattedMetadata = backendMetadata
-      .filter(item => item !== undefined && item !== null)
+      .filter(item => item !== undefined && item !== null && !item.documentDetailsId) // 🆕 document rows only
       .map(item => ({
         id: item.id || null,
         key: item.metaKey || '',
+        dataType: item.dataType || 'STRING', // 🆕
         value: item.metaValue || ''
       }));
     setDynamicMetadata(formattedMetadata);
@@ -1179,6 +1227,7 @@ const DocumentManagement = ({ fieldsDisabled }) => {
         metadataObject.push({
           id: item.id ?? null,
           key: item.key,
+          dataType: item.dataType || "STRING", // 🆕
           value: item.value
         });
         seenKeys.add(item.key);
@@ -1200,6 +1249,7 @@ const DocumentManagement = ({ fieldsDisabled }) => {
         waitingRoomId: file.waitingRoomId || null,
         isWaitingRoomFile: file.isWaitingRoomFile || false,
         displayName: displayName || filePath?.split("/").pop() || 'unknown',
+        metadata: fileMetaPayload(file), // 🆕 file-level metadata
       };
     });
 
@@ -1270,6 +1320,7 @@ const DocumentManagement = ({ fieldsDisabled }) => {
     setUploadedFileNames([]);
     setSelectedFiles([]);
     setDynamicMetadata([{ id: "", key: "", value: "" }]);
+    setFileMetaMap({}); // 🆕
     setDeletedMetaDataIds([]);
     setFormData({
       fileNo: "", title: "", subject: "", version: "",
@@ -1595,15 +1646,31 @@ const DocumentManagement = ({ fieldsDisabled }) => {
                       className="disabled:bg-gray-100 disabled:cursor-not-allowed"
                     />
                   </div>
+                  {/* 🆕 Type: String / Integer / Float / Date */}
                   <div className="form-group">
-                    <input
-                      type="text"
-                      placeholder="Value"
-                      value={item.value || ''}
+                    <select
+                      value={item.dataType || 'STRING'}
                       disabled={hasApprovedFile && !!item.id}
                       onChange={(e) => {
                         const updated = [...dynamicMetadata];
-                        updated[index].value = e.target.value;
+                        updated[index] = { ...updated[index], dataType: e.target.value, value: '' };
+                        setDynamicMetadata(updated);
+                      }}
+                      className="disabled:bg-gray-100 disabled:cursor-not-allowed"
+                    >
+                      {METADATA_TYPES.map((t) => (
+                        <option key={t.value} value={t.value}>{t.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <MetadataValueInput
+                      type={item.dataType || 'STRING'}
+                      value={item.value || ''}
+                      disabled={hasApprovedFile && !!item.id}
+                      onChange={(v) => {
+                        const updated = [...dynamicMetadata];
+                        updated[index].value = v;
                         setDynamicMetadata(updated);
                       }}
                       className="disabled:bg-gray-100 disabled:cursor-not-allowed"
@@ -1864,6 +1931,7 @@ const DocumentManagement = ({ fieldsDisabled }) => {
                             <th className="px-3 py-2 text-left"><AutoTranslate>File Name</AutoTranslate></th>
                             <th className="px-3 py-2 text-center"><AutoTranslate>Version</AutoTranslate></th>
                             <th className="px-3 py-2 text-center"><AutoTranslate>Status</AutoTranslate></th>
+                            <th className="px-3 py-2 text-center"><AutoTranslate>Metadata</AutoTranslate></th>{/* 🆕 */}
                             <th className="px-3 py-2 text-center"><AutoTranslate>Actions</AutoTranslate></th>
                           </tr>
                         </thead>
@@ -1895,6 +1963,17 @@ const DocumentManagement = ({ fieldsDisabled }) => {
                                   >
                                     {status}
                                   </span>
+                                </td>
+                                {/* 🆕 file-level metadata */}
+                                <td className="px-3 py-2 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => setFileMetaDialog({ file, key: fileMetaKey(file) })}
+                                    title="File metadata"
+                                    style={{ background: '#7c3aed', color: '#fff', border: 'none', borderRadius: 6, padding: '0 10px', height: 28, width: 'auto', cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' }}
+                                  >
+                                    🧩 {(fileMetaMap[fileMetaKey(file)] || []).length}
+                                  </button>
                                 </td>
                                 <td className="px-3 py-2 text-center">
                                   <button
@@ -2142,6 +2221,17 @@ const DocumentManagement = ({ fieldsDisabled }) => {
         </div>
 
         {/* ========== MODALS ========== */}
+        {/* 🆕 file metadata window */}
+        <FileMetadataDialog
+          open={!!fileMetaDialog}
+          fileName={fileMetaDialog ? getSafeDisplayName(fileMetaDialog.file) : ""}
+          rows={fileMetaDialog ? fileMetaMap[fileMetaDialog.key] || [] : []}
+          readOnly={fileMetaDialog ? getSafeStatus(fileMetaDialog.file) === 'APPROVED' : false}
+          onApply={(rows) => setFileMetaMap((prev) => ({ ...prev, [fileMetaDialog.key]: rows }))}
+          onClose={() => setFileMetaDialog(null)}
+          showPopup={showPopup}
+        />
+
         {/* Document Details Modal */}
         {isOpen && selectedDoc && (
           <div className="overlayModal">
