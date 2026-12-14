@@ -14,7 +14,6 @@ import { BsTrash3Fill } from "react-icons/bs";
 import { IoDocuments } from "react-icons/io5";
 import { HiDocumentArrowUp } from "react-icons/hi2";
 import { Icon } from "@iconify/react";
-import { FaServer } from "react-icons/fa6";
 
 
 import { FcDepartment } from "react-icons/fc";
@@ -1240,6 +1239,9 @@ function Dashboard() {
             )}
           </div>
         </div>
+
+        {/* 🆕 My Favorites (private to each user) */}
+        <FavoritesCard />
       </div>
 
 {showStorageModal && (
