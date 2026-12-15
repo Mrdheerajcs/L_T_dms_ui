@@ -10,6 +10,10 @@ import LoginPage from "./Pages/LoginPage";
 import Notification from "./Data/Notification";
 import { LanguageProvider } from "./i18n/LanguageContext";
 import LicenseActivationPage from "./Pages/LicenseActivationPage";
+import { HelpProvider } from "./Pages/Help/HelpProvider";
+import HelpButton from "./Pages/Help/HelpButton";
+import HelpPanel from "./Pages/Help/HelpPanel";
+
 
 // Lazy load components
 const Dashboard = React.lazy(() => import("./Pages/Dashboard"));
@@ -81,6 +85,8 @@ function App() {
     <MenuProvider>
       <LanguageProvider>
         <Router>
+           <HelpProvider>
+
           <ChatBotPopup />
 
           <ToastContainer
@@ -170,7 +176,12 @@ function App() {
               {/* Fallback */}
               <Route path="*" element={<PageNotFound />} />
             </Routes>
-          </Suspense>
+           </Suspense>
+            <HelpButton />
+            <HelpPanel />
+
+          </HelpProvider>
+
         </Router>
       </LanguageProvider>
     </MenuProvider>

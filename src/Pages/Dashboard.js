@@ -14,6 +14,7 @@ import { BsTrash3Fill } from "react-icons/bs";
 import { IoDocuments } from "react-icons/io5";
 import { HiDocumentArrowUp } from "react-icons/hi2";
 import { Icon } from "@iconify/react";
+import FavoritesCard from "../Components/FavoritesCard";
 
 
 import { FcDepartment } from "react-icons/fc";
@@ -40,7 +41,7 @@ import {
 } from "recharts";
 import { useNavigate, Link } from "react-router-dom";
 import { GiFiles } from "react-icons/gi";
-import { FaUsers } from "react-icons/fa";
+import { FaUsers , FaServer,  } from "react-icons/fa";
 import {
   CalendarDaysIcon,
   ComputerDesktopIcon,

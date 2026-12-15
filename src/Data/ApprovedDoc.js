@@ -3,6 +3,11 @@ import axios from "axios";
 import { useLocation, useNavigate } from 'react-router-dom';
 import { MdRemoveRedEye, MdOutlineClose } from "react-icons/md";
 import { IoIosArrowForward, IoIosArrowBack } from "react-icons/io";
+import LegalHoldModal from '../Components/LegalHoldModal';
+import { releaseLegalHold } from '../API/legalHoldApi';
+
+import { LuLockOpen, LuFileLock } from "react-icons/lu";
+
 import {
   PencilIcon,
   MagnifyingGlassIcon,
@@ -108,6 +113,16 @@ const ApprovedDoc = () => {
   const [revokeShareModalVisible, setRevokeShareModalVisible] = useState(false);
   const [shareToRevoke, setShareToRevoke] = useState(null);
   const [revokeReason, setRevokeReason] = useState("");
+
+
+  const [pageError, setPageError] = useState(null);
+  const [selectedHeaderId, setSelectedHeaderId] = useState(null);
+  const [isHoldModalOpen, setIsHoldModalOpen] = useState(false);
+
+  const [isReleaseModalOpen, setIsReleaseModalOpen] = useState(false);
+const [holdToRelease, setHoldToRelease] = useState(null);
+const [isReleasing, setIsReleasing] = useState(false);
+
 
 
   const [shareDate, setShareDate] = useState("");
@@ -518,6 +533,39 @@ const ApprovedDoc = () => {
       setLoading(false);
     }
   };
+
+
+   const handlePlaceHoldClick = (headerId) => {
+    setSelectedHeaderId(headerId);
+    setIsHoldModalOpen(true);
+  };
+
+  // 3. Release Hold Click
+  // 1. Jab button click ho, toh pehle Modal open karo
+  const initiateReleaseHold = (holdId) => {
+    setHoldToRelease(holdId);
+    setIsReleaseModalOpen(true);
+  };
+
+  // 2. Jab Modal ke andar "Confirm Release" click ho, tab API call karo
+  const confirmReleaseHold = async () => {
+    if (!holdToRelease) return;
+    
+    setIsReleasing(true);
+    try {
+      await releaseLegalHold(holdToRelease);
+      showPopup('Legal hold released successfully.', 'success'); // Aapka purana popup
+      setIsReleaseModalOpen(false);
+      setHoldToRelease(null);
+      fetchDocuments(); // List refresh karein
+    } catch (err) {
+      const msg = err.response?.data?.message || err.response?.data?.error || 'Failed to release hold.';
+      showPopup(msg, 'error'); // Error popup
+    } finally {
+      setIsReleasing(false);
+    }
+  };
+
 
   // Function to handle document selection
   const handleSelectDocument = (doc) => {
@@ -1729,6 +1777,10 @@ const ApprovedDoc = () => {
                 <th className="text-center">
                   <AutoTranslate>Trash</AutoTranslate>
                 </th>
+                <th className="text-center">
+                  <AutoTranslate>Legal Hold</AutoTranslate>
+                </th>
+
               </tr>
             </thead>
 
@@ -1845,6 +1897,40 @@ const ApprovedDoc = () => {
                             <TrashIcon />
                           </button>
                         </div>
+                      </td>
+
+                      <td className="text-center">
+                        {doc.hasActiveLegalHold ? (
+                          <button
+                            title="Release Legal Hold"
+                            onClick={() => initiateReleaseHold(doc.legalHoldId)}
+                            style={{
+                              background: '#d32f2f',
+                              color: '#fff',
+                              padding: '6px 12px',
+                              border: 'none',
+                              borderRadius: '4px',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <LuLockOpen />
+                          </button>
+                        ) : (
+                          <button
+                            title="Place Legal Hold"
+                            onClick={() => handlePlaceHoldClick(doc.id)}
+                            style={{
+                              background: '#17426f',
+                              color: '#fff',
+                              padding: '6px 12px',
+                              border: 'none',
+                              borderRadius: '4px',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <LuFileLock />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -3132,6 +3218,88 @@ const ApprovedDoc = () => {
           </div>
         </div>
       )}
+
+      <LegalHoldModal
+  isOpen={isHoldModalOpen}
+  onClose={() => setIsHoldModalOpen(false)}   
+  headerId={selectedHeaderId}
+  onSuccess={fetchDocuments}
+/>
+
+      {/* ================= RELEASE LEGAL HOLD CONFIRMATION MODAL ================= */}
+      {isReleaseModalOpen && (
+        <div className="overlayModal">
+          <div className="document-modal modal-sm">
+            {/* Header */}
+            <div className="modal-header">
+              <div className="modal-title">
+                <h2><AutoTranslate>Release Legal Hold</AutoTranslate></h2>
+              </div>
+              <div className="headerRight">
+                <button 
+                  className="closeBtn" 
+                  onClick={() => !isReleasing && setIsReleaseModalOpen(false)} 
+                  disabled={isReleasing} 
+                  title="Close"
+                >
+                  <MdOutlineClose />
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Body */}
+            <div className="modal-body">
+              <div className="bodyScroller print:overflow-visible print:max-h-none">
+                
+                <div className="flex items-start mb-4">
+                  <ExclamationTriangleIcon className="h-6 w-6 text-yellow-500 mr-3 mt-1 flex-shrink-0" />
+                  <p className="text-gray-700">
+                    <AutoTranslate>Are you sure you want to release this legal hold?</AutoTranslate>
+                    <br />
+                    <span className="text-sm text-gray-500 mt-1 block">
+                      <AutoTranslate>
+                        Releasing the hold will make this document eligible for archiving/retention according to the policy.
+                      </AutoTranslate>
+                    </span>
+                  </p>
+                </div>
+
+                {/* Buttons */}
+                <div className="flex justify-end gap-4 mt-6">
+                  <button
+                    onClick={() => setIsReleaseModalOpen(false)}
+                    className="btn-cancel"
+                    disabled={isReleasing}
+                  >
+                    <AutoTranslate>Cancel</AutoTranslate>
+                  </button>
+                  <button
+                    onClick={confirmReleaseHold}
+                    disabled={isReleasing}
+                    className={`px-4 py-2 rounded-md text-white ${
+                      isReleasing ? 'bg-gray-400 cursor-not-allowed' : 'bg-red-600 hover:bg-red-700'
+                    } transition-colors flex items-center`}
+                  >
+                    {isReleasing ? (
+                      <>
+                        <ArrowPathIcon className="h-4 w-4 mr-2 animate-spin" />
+                        <AutoTranslate>Releasing...</AutoTranslate>
+                      </>
+                    ) : (
+                      <>
+                        <LuLockOpen className="h-4 w-4 mr-2" />
+                        <AutoTranslate>Release Hold</AutoTranslate>
+                      </>
+                    )}
+                  </button>
+                </div>
+                
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
 
     </div>
   );

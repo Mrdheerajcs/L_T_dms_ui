@@ -2,19 +2,19 @@ import { useState, useEffect, useCallback } from "react";
 import axios from "axios";
 import { API_HOST, ROLE_API, BRANCH_ADMIN } from "../API/apiConfig";
 import { MdEdit } from "react-icons/md";
-import { IoIosArrowForward, IoIosArrowBack } from "react-icons/io";
+import { IoIosArrowForward, IoIosArrowBack} from "react-icons/io";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   MagnifyingGlassIcon,
   PencilIcon,
 } from "@heroicons/react/24/solid";
+import { FaHistory } from "react-icons/fa";
 import Popup from "../Components/Popup";
 import LoadingComponent from '../Components/LoadingComponent';
 import AutoTranslate from '../i18n/AutoTranslate';
 import { useLanguage } from '../i18n/LanguageContext';
 import apiClient from "../API/apiClient";
-
 
 
 const ManageUserRole = () => {
@@ -50,14 +50,18 @@ const ManageUserRole = () => {
   const employeId = typeof window !== "undefined" ? localStorage.getItem("id") : null;
   const loginEmpRole = typeof window !== "undefined" ? localStorage.getItem("role") : null;
 
+  // ======= Temporary Role States =======
+  const [showExpiryModal, setShowExpiryModal] = useState(false);
+  const [pendingRoleId, setPendingRoleId] = useState(null);
+  const [expiryDate, setExpiryDate] = useState("");
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+const [historyData, setHistoryData] = useState([]);
+const [historyLoading, setHistoryLoading] = useState(false);
+  // =====================================
+
   const [showForm, setShowForm] = useState(false);
 
   const [translatedPlaceholders, setTranslatedPlaceholders] = useState({
-    // enterName: 'Enter name',
-    // enterEmail: 'Enter email',
-    // enterPhone: 'Enter phone number',
-    // selectBranch: 'Select Branch',
-    // selectDepartment: 'Select Department',
     search: 'Search...'
   });
 
@@ -99,43 +103,22 @@ const ManageUserRole = () => {
   }, [isTranslationNeeded, translate]);
 
 
-
   // Update placeholders when language changes
   useEffect(() => {
     const updatePlaceholders = async () => {
       if (!isTranslationNeeded()) {
         setTranslatedPlaceholders({
-          // enterName: 'Enter name',
-          // enterEmail: 'Enter email',
-          // enterPhone: 'Enter phone number',
-          // selectBranch: 'Select Branch',
-          // selectDepartment: 'Select Department',
           search: 'Search...'
         });
         return;
       }
-
-      // const namePlaceholder = await translatePlaceholder('Enter name');
-      // const emailPlaceholder = await translatePlaceholder('Enter email');
-      // const phonePlaceholder = await translatePlaceholder('Enter phone number');
-      // const branchPlaceholder = await translatePlaceholder('Select Branch');
-      // const departmentPlaceholder = await translatePlaceholder('Select Department');
       const searchPlaceholder = await translatePlaceholder('Search...');
-
       setTranslatedPlaceholders({
-        // enterName: namePlaceholder,
-        // enterEmail: emailPlaceholder,
-        // enterPhone: phonePlaceholder,
-        // selectBranch: branchPlaceholder,
-        // selectDepartment: departmentPlaceholder,
         search: searchPlaceholder
       });
     };
-
     updatePlaceholders();
   }, [currentLanguage, translatePlaceholder, isTranslationNeeded]);
-
-
 
 
   useEffect(() => {
@@ -175,9 +158,15 @@ const ManageUserRole = () => {
   useEffect(() => {
     if (!selectedUser) return;
 
+    // Yahan hum active roles ko map kar rahe hain. 
+    // Agar backend se expiryDate aa rahi hai toh usko bhi pick karega, warna null rahega.
     const activeAssigned = (selectedUser.employeeRoles || [])
       .filter((r) => r.active === true)
-      .map((r) => ({ id: r.roleId, label: r.roleName }));
+      .map((r) => ({ 
+        id: r.roleId, 
+        label: r.roleName,
+        expiryDate: r.expiryDate || null 
+      }));
 
     setAssignedRoles(activeAssigned);
     setOriginalAssignedIds(activeAssigned.map((r) => r.id));
@@ -226,7 +215,6 @@ const ManageUserRole = () => {
     }
   };
 
-  // debugger;
   useEffect(() => {
     if (loginEmpRole === BRANCH_ADMIN) {
       fetchLoginEmployees().then(() => {
@@ -267,13 +255,45 @@ const ManageUserRole = () => {
     setSelectedAssignedIds(ids);
   };
 
-  // Move between lists (UI only; actual save occurs on Update)
-  const moveToAssigned = () => {
+  // ====== Arrow Click Handler (Modal Open karega) ======
+  const handleAssignClick = () => {
     if (selectedAvailableIds.length === 0) return;
-    const move = availableRoles.filter((r) => selectedAvailableIds.includes(r.id));
-    const remaining = availableRoles.filter((r) => !selectedAvailableIds.includes(r.id));
+    // Filhal hum ek-ek karke assign karte hain
+    setPendingRoleId(selectedAvailableIds[0]); 
+    setExpiryDate(""); 
+    setShowExpiryModal(true);
+  };
+
+  // ====== Modal Confirm Handler ======
+  const confirmAssignment = () => {
+    let dateToSend = null;
+    if (expiryDate) {
+      // Din ke end time (23:59:59) set kar rahe hain taaki puri day valid rahe
+      dateToSend = new Date(`${expiryDate}T23:59:59`).toISOString();
+    }
+
+    // UI mein move karo (date ke sath)
+    moveToAssigned(pendingRoleId, dateToSend);
+    
+    setShowExpiryModal(false);
+    setPendingRoleId(null);
+    setExpiryDate("");
+  };
+
+  // Move between lists (UI only; actual save occurs on Update)
+  const moveToAssigned = (roleIdToMove, selectedExpiryDate) => {
+    const idsToMove = roleIdToMove ? [roleIdToMove] : selectedAvailableIds;
+    if (idsToMove.length === 0) return;
+
+    const move = availableRoles.filter((r) => idsToMove.includes(r.id));
+    const remaining = availableRoles.filter((r) => !idsToMove.includes(r.id));
+    
     setAssignedRoles((prev) => {
-      const merged = [...prev, ...move.map((r) => ({ id: r.id, label: r.role }))];
+      const merged = [...prev, ...move.map((r) => ({ 
+        id: r.id, 
+        label: r.role,
+        expiryDate: selectedExpiryDate || null // 👈 Date save ho rahi hai
+      }))];
       // Deduplicate by id
       const seen = new Set();
       return merged.filter((r) => {
@@ -307,22 +327,28 @@ const ManageUserRole = () => {
     setSelectedAssignedIds([]);
   };
 
-  const assignRole = async (roleId) => {
+  const assignRole = async (roleId, expiryDateStr) => {
     if (!selectedUser) return false;
     try {
       if (!token) {
         showPopup("User is not authenticated. Please log in again.");
         return false;
       }
+      
+      const params = {
+        empId: selectedUser.employeeId,
+        roleId: roleId,
+      };
+      
+      // Agar expiry date hai toh params mein add karo
+      if (expiryDateStr) {
+        params.expiryDate = expiryDateStr;
+      }
+
       const response = await apiClient.post(
         `${API_HOST}/api/EmpRole/assign`,
         null, // no body, using query params
-        {
-          params: {
-            empId: selectedUser.employeeId,
-            roleId: roleId,
-          },
-        }
+        { params } 
       );
 
       if (response.status !== 200) {
@@ -367,7 +393,9 @@ const ManageUserRole = () => {
     if (!selectedUser) return;
 
     const currentAssignedIds = assignedRoles.map((r) => r.id);
-    const toAdd = currentAssignedIds.filter((id) => !originalAssignedIds.includes(id));
+    
+    // toAdd mein ab objects aayenge (id + expiryDate ke sath)
+    const toAdd = assignedRoles.filter((r) => !originalAssignedIds.includes(r.id));
     const toRemove = originalAssignedIds.filter((id) => !currentAssignedIds.includes(id));
 
     if (toAdd.length === 0 && toRemove.length === 0) {
@@ -378,8 +406,9 @@ const ManageUserRole = () => {
     setIsLoading(true);
 
     try {
-      for (const roleId of toAdd) {
-        const ok = await assignRole(roleId);
+      // Loop chalayenge objects pe taaki expiryDate pass ho sake
+      for (const roleObj of toAdd) {
+        const ok = await assignRole(roleObj.id, roleObj.expiryDate);
         if (!ok) throw new Error("Add role failed");
       }
 
@@ -429,8 +458,19 @@ const ManageUserRole = () => {
     return matchesSearch && matchesBranch && matchesDepartment;
   });
 
-
-
+const fetchHistory = async (empId) => {
+    try {
+        setHistoryLoading(true);
+        const res = await apiClient.get(`${API_HOST}/api/EmpRole/history/${empId}`);
+        setHistoryData(res.data);
+        setShowHistoryModal(true);
+    } catch (err) {
+        console.error("Error fetching history", err);
+        showPopup("Failed to fetch history", "error");
+    } finally {
+        setHistoryLoading(false);
+    }
+};
 
   const totalItems = filteredUsers.length;
   const totalPages = Math.ceil(totalItems / itemsPerPage);
@@ -595,12 +635,20 @@ const ManageUserRole = () => {
                         </td>
                         <td>{user.roleName || "No Role"}</td>
                         <td>
-                          <div className="btn-center">
-                            <button className="viewBtn" onClick={() => HandleEditRole(user)}>
-                              <MdEdit />
-                            </button>
-                          </div>
-                        </td>
+  <div className="btn-center flex gap-2">
+    <button className="viewBtn" onClick={() => HandleEditRole(user)}>
+      <MdEdit />
+    </button>
+    {/* History Button */}
+    <button 
+        className="viewBtn" 
+        onClick={() => fetchHistory(user.employeeId)}
+        title="View History"
+    >
+      <FaHistory /> {/* import { FaHistory } from "react-icons/fa"; */}
+    </button>
+  </div>
+</td>
                       </tr>
                     ))
                   ) : (
@@ -768,8 +816,6 @@ const ManageUserRole = () => {
                 <AutoTranslate>Role Assigned</AutoTranslate>
               </h2>
 
-
-
               <div className="role-wrapper">
                 {/* All Roles */}
                 <div className="role-card">
@@ -790,7 +836,7 @@ const ManageUserRole = () => {
                 <div className="action-buttons">
                   <button
                     type="button"
-                    onClick={moveToAssigned}
+                    onClick={handleAssignClick} // 👈 Yahan handleAssignClick laga diya
                     className="bg-slate-200 hover:bg-slate-300 rounded p-2"
                     title="Assign"
                   >
@@ -814,7 +860,7 @@ const ManageUserRole = () => {
                   <select multiple size={8} onChange={onChangeAssignedSelect}>
                     {assignedRoles.map((r) => (
                       <option key={r.id} value={r.id}>
-                        {r.label}
+                        {r.label} {r.expiryDate ? `⏳ (Temporary)` : ''}
                       </option>
                     ))}
                   </select>
@@ -825,6 +871,91 @@ const ManageUserRole = () => {
         )}
 
       </div>
+
+      {/* ======= EXPIRY MODAL ======= */}
+      {showExpiryModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+            <div className="bg-white rounded-lg shadow-xl w-full max-w-sm p-6">
+                <h2 className="text-xl font-bold mb-4">Assign Role</h2>
+                <p className="mb-4">Is this role temporary?</p>
+                <div className="flex flex-col gap-3">
+                    <label className="flex items-center gap-2">
+                        <input type="radio" name="roleType" defaultChecked onClick={() => setExpiryDate("")} />
+                        Permanent
+                    </label>
+                    <label className="flex items-center gap-2">
+                        <input type="radio" name="roleType" onClick={() => { if(!expiryDate) setExpiryDate(new Date().toISOString().split('T')[0]) }} />
+                        Temporary
+                    </label>
+                    {expiryDate !== "" && (
+                        <input 
+                            type="date" 
+                            value={expiryDate} 
+                            onChange={(e) => setExpiryDate(e.target.value)} 
+                            className="border p-2 rounded"
+                            min={new Date().toISOString().split('T')[0]} 
+                        />
+                    )}
+                </div>
+                <div className="flex justify-end gap-2 mt-6">
+                    <button onClick={() => setShowExpiryModal(false)} className="bg-gray-300 px-4 py-2 rounded">Cancel</button>
+                    <button onClick={confirmAssignment} className="bg-blue-600 text-white px-4 py-2 rounded">Confirm</button>
+                </div>
+            </div>
+        </div>
+      )}
+
+
+      {showHistoryModal && (
+  <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl p-6 max-h-[90vh] overflow-y-auto">
+      <div className="flex justify-between items-center mb-4">
+        <h2 className="text-xl font-bold">📜 Role Assignment History</h2>
+        <button onClick={() => setShowHistoryModal(false)} className="text-2xl text-gray-500">×</button>
+      </div>
+
+      {historyLoading ? (
+        <p className="text-center text-gray-500 py-4">Loading...</p>
+      ) : historyData.length === 0 ? (
+        <p className="text-center text-gray-500 py-4">No history found for this user.</p>
+      ) : (
+        <div className="table-wrapper">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-gray-100">
+                <th className="p-2 border">Role</th>
+                <th className="p-2 border">Type</th>
+                <th className="p-2 border">Assigned At</th>
+                <th className="p-2 border">Expires At</th>
+                <th className="p-2 border">Removed At</th>
+                <th className="p-2 border">Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {historyData.map((h) => (
+                <tr key={h.id} className="border-b hover:bg-gray-50">
+                  <td className="p-2 border font-semibold">{h.roleName}</td>
+                  <td className="p-2 border">
+                    <span className={`px-2 py-1 rounded text-xs font-bold ${h.temporary ? 'bg-orange-100 text-orange-700' : 'bg-green-100 text-green-700'}`}>
+                      {h.temporary ? "Temporary" : "Permanent"}
+                    </span>
+                  </td>
+                  <td className="p-2 border text-sm">{h.assignedAt ? new Date(h.assignedAt).toLocaleString() : '-'}</td>
+                  <td className="p-2 border text-sm">{h.expiresAt ? new Date(h.expiresAt).toLocaleString() : '-'}</td>
+                  <td className="p-2 border text-sm">{h.removedAt ? new Date(h.removedAt).toLocaleString() : '-'}</td>
+                  <td className="p-2 border text-sm font-medium">
+                    {h.removalReason || '-'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  </div>
+)}
+
     </div>
   );
 };
