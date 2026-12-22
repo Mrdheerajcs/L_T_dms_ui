@@ -15,22 +15,31 @@ const LegalHoldModal = ({ isOpen, onClose, headerId, onSuccess }) => {
     setLoading(true);
     setError(null);
 
-    try {
-      await placeLegalHold(headerId, caseReference, reason);
-      onSuccess();
-      onClose();
-      setCaseReference('');
-      setReason('');
-    } catch (err) {
-      const message =
-        err.response?.data?.message ||
-        err.response?.data?.error ||
-        'Failed to place legal hold.';
-      setError(message);
-    } finally {
-      setLoading(false);
-    }
+try {
+  await placeLegalHold(headerId, caseReference, reason);
+  setCaseReference('');
+  setReason('');
+  setError(null);
+  onSuccess();
+  onClose();
+} catch (err) {
+  const message =
+    err.response?.data?.message ||
+    err.response?.data?.error ||
+    'Failed to place legal hold.';
+  setError(message);
+} finally {
+  setLoading(false);
+}
   };
+
+
+  const handleClose = () => {
+  setCaseReference('');
+  setReason('');
+  setError(null);
+  onClose();
+};
 
   return (
     <div className="modal-overlay" style={styles.overlay}>
@@ -68,9 +77,14 @@ const LegalHoldModal = ({ isOpen, onClose, headerId, onSuccess }) => {
           </div>
 
           <div style={styles.actions}>
-            <button type="button" onClick={onClose} style={styles.cancelBtn} disabled={loading}>
-              Cancel
-            </button>
+            <button
+  type="button"
+  onClick={handleClose}
+  style={styles.cancelBtn}
+  disabled={loading}
+>
+  Cancel
+</button>
             <button type="submit" disabled={loading} style={styles.submitBtn}>
               {loading ? 'Placing...' : 'Place Hold'}
             </button>
