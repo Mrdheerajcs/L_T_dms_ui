@@ -64,7 +64,10 @@ const validRoutes = [
   "/documents-retrive-report",
   "/documents-trash-report",
   "/documents-audit-report",
-  "/operator-manuals"
+  "/operator-manuals",
+  "/disposal-rules",
+  "/disposal-queue",
+  "/document-lifecycle"
 ];
 
 const NotAuthorized = () => {

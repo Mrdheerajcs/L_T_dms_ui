@@ -77,6 +77,9 @@ const DocumentRetriveReports = React.lazy(() => import("./Pages/ReportsP/Documen
 const DocumentsTrashedReports = React.lazy(() => import("./Pages/ReportsP/DocumentTrashedReports"));
 const DocumentsAuditReports = React.lazy(() => import("./Pages/ReportsP/DocumentsAuditReports"));
 const OperatorManuals = React.lazy(() => import("./Pages/OperatorManuals"));
+const DisposalRules = React.lazy(() => import("./Pages/DisposalRules"));
+const DisposalQueue = React.lazy(() => import("./Pages/DisposalQueue"));
+const DocumentLifecycles = React.lazy(() => import("./Pages/DocumentLifecycles"));
 
 
 
@@ -85,98 +88,103 @@ function App() {
     <MenuProvider>
       <LanguageProvider>
         <Router>
-           <HelpProvider>
+          <HelpProvider>
 
-          <ChatBotPopup />
+            <ChatBotPopup />
 
-          <ToastContainer
-            position="bottom-right"
-            autoClose={5000}
-            hideProgressBar={false}
-            closeOnClick
-            pauseOnHover
-            draggable
-          />
-          <Suspense fallback={<div className="flex h-screen items-center justify-center">Loading...</div>}>
-            <Routes>
-              {/* 🔥 PUBLIC ROUTES */}
-              <Route path="/" element={<LoginPage />} />
-              <Route path="/activate" element={<LicenseActivationPage />} />
-              <Route path="/notifications" element={<Notification />} />
-              <Route path="/adminOCRResponce" element={<AdminsOCRResponce />} />
-              <Route path="/profile" element={<ChangePasswordPage />} />
-
-              {/* 🔥 PROTECTED ROUTES (Yahan LicenseGuard HATA DIYA HAI) */}
-              <Route element={<ProtectedRoute />}>
-                <Route path="/newDash" element={<Dashboard />} />
-                <Route path="/dashboard" element={<DashboardnEW />} />
-                <Route path="/inbox" element={<Inbox />} />
-                <Route path="/users" element={<Users />} />
-                <Route path="/branchusers" element={<BranchUsers />} />
-                <Route path="/Departmentusers" element={<DepartmentUsers />} />
-                <Route path="/create-branch" element={<Branches />} />
-                <Route path="/create-year" element={<Years />} />
-                <Route path="/create-department" element={<Departments />} />
-                <Route path="/create-departments" element={<BranchDepartments />} />
-                <Route path="/create-role" element={<Roles />} />
-                <Route path="/create-type" element={<Types />} />
-                <Route path="/create-category" element={<Categories />} />
-                <Route path="/approve-documents" element={<Approves />} />
-                <Route path="/total-approved" element={<ApproveByAdmin />} />
-                <Route path="/total-rejected" element={<RejectByAdmin />} />
-                <Route path="/userRoleAssing" element={<UserRoleAssing />} />
-                <Route path="/pendingRole" element={<PendingUsers />} />
-                <Route path="/all-documents" element={<Documents />} />
-                <Route path="/approvedDocs" element={<ApprovedDocs />} />
-                <Route path="/rejectedDocs" element={<RejectedDocs />} />
-                <Route path="/userReport" element={<UserReports />} />
-                <Route path="/manageUserRole" element={<ManageUserRoles />} />
-                <Route path="/documentReport" element={<DocumentsReport />} />
-                <Route path="/profile" element={<ChangePasswordPage />} />
-                <Route path="/search" element={<SearchDoc />} />
-                <Route path="/searchByScan" element={<SearchByScanning />} />
-                <Route path="/archive" element={<ArchiveDoc />} />
-                <Route path="/archivesuplod" element={<ArchivesDoc />} />
-                <Route path="/adminOcr" element={<AdminsOCR />} />
-                <Route path="/brAdminOcr" element={<BrAdminsOCR />} />
-                <Route path="/searchOcr" element={<DpAdminsOCR />} />
+            <ToastContainer
+              position="bottom-right"
+              autoClose={5000}
+              hideProgressBar={false}
+              closeOnClick
+              pauseOnHover
+              draggable
+            />
+            <Suspense fallback={<div className="flex h-screen items-center justify-center">Loading...</div>}>
+              <Routes>
+                {/* 🔥 PUBLIC ROUTES */}
+                <Route path="/" element={<LoginPage />} />
+                <Route path="/activate" element={<LicenseActivationPage />} />
+                <Route path="/notifications" element={<Notification />} />
                 <Route path="/adminOCRResponce" element={<AdminsOCRResponce />} />
-                <Route path="/scan" element={<Scanner />} />
-                <Route path="/idcard" element={<IDCardGenerator />} />
-                <Route path="/create-fileType" element={<FilesType />} />
-                <Route path="/retentionpolicy" element={<RetentionPolicypage />} />
-                {/* <Route path="/archivalDashboard" element={<ArchivalDashboard />} /> */}
-                <Route path="/archivalDashboard" element={<ArchivalDashboardP5 />} />
-                <Route path="/manage-allow-funcationality" element={<AllowFunctionalityByRoles />} />
-                <Route path="/FileCompare" element={<FileComparepage />} />
-                <Route path="/ManageUserApplications" element={<ManageUserApplications />} />
-                <Route path="/TemplateMasters" element={<TemplateMasters />} />
-                <Route path="/Audit-form" element={<AuditForms />} />
-                <Route path="/Add-form-reports" element={<AddFormReportss />} />
-                <Route path="/Assign-applications" element={<AssignApplications />} />
-                <Route path="/Role-rights" element={<RoleRightss />} />
-                <Route path="/Waiting-room" element={<WaitingRooms />} />
-                <Route path="/newDash" element={<DashboardnEW />} />
+                <Route path="/profile" element={<ChangePasswordPage />} />
 
-                <Route path="/export" element={<ExportDatas />} />
-                <Route path="/import" element={<Imports />} />
-                <Route path="/LanguageMaster" element={<LanguageMasters />} />
-                <Route path="/trash-documents" element={<TrashDocs />} />
-                <Route path="/duplicate-files" element={<DuplicateFilesPages />} />
-                <Route path="/shared-documents" element={<SharedDocuments />} />
-                <Route path="/documents-archived-report" element={<DocumentsArchivedReport />} />
-                <Route path="/documents-downloaded-report" element={<DocumentsDownloadedReport />} />
-                <Route path="/documents-upload-report" element={<DocumentsUploadReport />} />
-                <Route path="/documents-retrive-report" element={<DocumentRetriveReports />} />
-                <Route path="/documents-trash-report" element={<DocumentsTrashedReports />} />
-                <Route path="/documents-audit-report" element={<DocumentsAuditReports />} />
-                <Route path="/operator-manuals" element={<OperatorManuals />} />
-              </Route>
+                {/* 🔥 PROTECTED ROUTES (Yahan LicenseGuard HATA DIYA HAI) */}
+                <Route element={<ProtectedRoute />}>
+                  <Route path="/newDash" element={<Dashboard />} />
+                  <Route path="/dashboard" element={<DashboardnEW />} />
+                  <Route path="/inbox" element={<Inbox />} />
+                  <Route path="/users" element={<Users />} />
+                  <Route path="/branchusers" element={<BranchUsers />} />
+                  <Route path="/Departmentusers" element={<DepartmentUsers />} />
+                  <Route path="/create-branch" element={<Branches />} />
+                  <Route path="/create-year" element={<Years />} />
+                  <Route path="/create-department" element={<Departments />} />
+                  <Route path="/create-departments" element={<BranchDepartments />} />
+                  <Route path="/create-role" element={<Roles />} />
+                  <Route path="/create-type" element={<Types />} />
+                  <Route path="/create-category" element={<Categories />} />
+                  <Route path="/approve-documents" element={<Approves />} />
+                  <Route path="/total-approved" element={<ApproveByAdmin />} />
+                  <Route path="/total-rejected" element={<RejectByAdmin />} />
+                  <Route path="/userRoleAssing" element={<UserRoleAssing />} />
+                  <Route path="/pendingRole" element={<PendingUsers />} />
+                  <Route path="/all-documents" element={<Documents />} />
+                  <Route path="/approvedDocs" element={<ApprovedDocs />} />
+                  <Route path="/rejectedDocs" element={<RejectedDocs />} />
+                  <Route path="/userReport" element={<UserReports />} />
+                  <Route path="/manageUserRole" element={<ManageUserRoles />} />
+                  <Route path="/documentReport" element={<DocumentsReport />} />
+                  <Route path="/profile" element={<ChangePasswordPage />} />
+                  <Route path="/search" element={<SearchDoc />} />
+                  <Route path="/searchByScan" element={<SearchByScanning />} />
+                  <Route path="/archive" element={<ArchiveDoc />} />
+                  <Route path="/archivesuplod" element={<ArchivesDoc />} />
+                  <Route path="/adminOcr" element={<AdminsOCR />} />
+                  <Route path="/brAdminOcr" element={<BrAdminsOCR />} />
+                  <Route path="/searchOcr" element={<DpAdminsOCR />} />
+                  <Route path="/adminOCRResponce" element={<AdminsOCRResponce />} />
+                  <Route path="/scan" element={<Scanner />} />
+                  <Route path="/idcard" element={<IDCardGenerator />} />
+                  <Route path="/create-fileType" element={<FilesType />} />
+                  <Route path="/retentionpolicy" element={<RetentionPolicypage />} />
 
-              {/* Fallback */}
-              <Route path="*" element={<PageNotFound />} />
-            </Routes>
-           </Suspense>
+                  <Route path="/disposal-rules" element={<DisposalRules />} />
+                  <Route path="/disposal-queue" element={<DisposalQueue />} />
+                  <Route path="/document-lifecycle" element={<DocumentLifecycles />} />
+
+                  {/* <Route path="/archivalDashboard" element={<ArchivalDashboard />} /> */}
+                  <Route path="/archivalDashboard" element={<ArchivalDashboardP5 />} />
+                  <Route path="/manage-allow-funcationality" element={<AllowFunctionalityByRoles />} />
+                  <Route path="/FileCompare" element={<FileComparepage />} />
+                  <Route path="/ManageUserApplications" element={<ManageUserApplications />} />
+                  <Route path="/TemplateMasters" element={<TemplateMasters />} />
+                  <Route path="/Audit-form" element={<AuditForms />} />
+                  <Route path="/Add-form-reports" element={<AddFormReportss />} />
+                  <Route path="/Assign-applications" element={<AssignApplications />} />
+                  <Route path="/Role-rights" element={<RoleRightss />} />
+                  <Route path="/Waiting-room" element={<WaitingRooms />} />
+                  <Route path="/newDash" element={<DashboardnEW />} />
+
+                  <Route path="/export" element={<ExportDatas />} />
+                  <Route path="/import" element={<Imports />} />
+                  <Route path="/LanguageMaster" element={<LanguageMasters />} />
+                  <Route path="/trash-documents" element={<TrashDocs />} />
+                  <Route path="/duplicate-files" element={<DuplicateFilesPages />} />
+                  <Route path="/shared-documents" element={<SharedDocuments />} />
+                  <Route path="/documents-archived-report" element={<DocumentsArchivedReport />} />
+                  <Route path="/documents-downloaded-report" element={<DocumentsDownloadedReport />} />
+                  <Route path="/documents-upload-report" element={<DocumentsUploadReport />} />
+                  <Route path="/documents-retrive-report" element={<DocumentRetriveReports />} />
+                  <Route path="/documents-trash-report" element={<DocumentsTrashedReports />} />
+                  <Route path="/documents-audit-report" element={<DocumentsAuditReports />} />
+                  <Route path="/operator-manuals" element={<OperatorManuals />} />
+                </Route>
+
+                {/* Fallback */}
+                <Route path="*" element={<PageNotFound />} />
+              </Routes>
+            </Suspense>
             <HelpButton />
             <HelpPanel />
 

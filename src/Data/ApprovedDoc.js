@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import axios from "axios";
 import { useLocation, useNavigate } from 'react-router-dom';
 import { MdRemoveRedEye, MdOutlineClose } from "react-icons/md";
@@ -120,8 +120,8 @@ const ApprovedDoc = () => {
   const [isHoldModalOpen, setIsHoldModalOpen] = useState(false);
 
   const [isReleaseModalOpen, setIsReleaseModalOpen] = useState(false);
-const [holdToRelease, setHoldToRelease] = useState(null);
-const [isReleasing, setIsReleasing] = useState(false);
+  const [holdToRelease, setHoldToRelease] = useState(null);
+  const [isReleasing, setIsReleasing] = useState(false);
 
 
 
@@ -134,12 +134,35 @@ const [isReleasing, setIsReleasing] = useState(false);
   // New state for tracking which documents have shares
   const [documentsWithShares, setDocumentsWithShares] = useState(new Set());
 
+  // IDs whose shares are already loaded or loading (stops repeat API calls)
+  const requestedShareIds = useRef(new Set());
+
   // New state to track if modal was opened from a selected document
   const [modalOpenedFromSelectedDoc, setModalOpenedFromSelectedDoc] = useState(false);
 
   const token = localStorage.getItem("tokenKey");
   const UserId = localStorage.getItem("id");
   const role = localStorage.getItem("role");
+
+  // ==================== Branch / Department / Category helpers ====================
+  // The approved-documents API does not send branchMaster / departmentMaster / categoryMaster.
+  // So we read them from the file path  "Branch/Department/Year/Category/Version/FileName"
+  // and fall back to the uploader's branch / department.
+  const getPathPart = (doc, index) => {
+    const filePath = doc?.documentDetails?.find((f) => f.path)?.path;
+    if (!filePath) return null;
+    const part = filePath.split("/")[index];
+    return part ? part.replace(/_/g, " ") : null;
+  };
+
+  const getBranchName = (doc) =>
+    doc?.branchMaster?.name || getPathPart(doc, 0) || doc?.employee?.branch?.name || null;
+
+  const getDepartmentName = (doc) =>
+    doc?.departmentMaster?.name || getPathPart(doc, 1) || doc?.employee?.department?.name || null;
+
+  const getCategoryName = (doc) =>
+    doc?.categoryMaster?.name || getPathPart(doc, 3) || null;
 
   // Get current date-time in format for datetime-local input (YYYY-MM-DDTHH:mm)
   const getCurrentDateTimeLocal = () => {
@@ -321,7 +344,13 @@ const [isReleasing, setIsReleasing] = useState(false);
   const filteredDocuments = useMemo(() => {
     if (!documents) return [];
 
+    const term = searchTerm.toLowerCase();
+
     return documents.filter((doc) =>
+      // branch / department / category (taken from path) are searchable too
+      [getBranchName(doc), getDepartmentName(doc), getCategoryName(doc)].some(
+        (v) => v && v.toLowerCase().includes(term)
+      ) ||
       Object.entries(doc).some(([key, value]) => {
         if (key === "categoryMaster" && value?.name) {
           return value.name.toLowerCase().includes(searchTerm.toLowerCase());
@@ -398,49 +427,6 @@ const [isReleasing, setIsReleasing] = useState(false);
     );
   };
 
-  // Check if a document has shares
-  const checkIfDocumentHasShares = useCallback(async (docId) => {
-    try {
-      const response = await apiClient.get(
-        `${API_HOST}/document-share/document/${docId}/shares`);
-
-      const shares = response.data || [];
-      return shares.length > 0;
-    } catch (error) {
-      console.error('Error checking document shares:', error);
-      return false;
-    }
-  }, []);
-
-  // Load all document shares on component mount
-  const loadAllDocumentShares = useCallback(async () => {
-    if (!documents || documents.length === 0) return;
-
-    const sharesSet = new Set();
-
-    for (const doc of documents) {
-      try {
-        const response = await apiClient.get(
-          `${API_HOST}/document-share/document/${doc.id}/shares`);
-
-        const shares = response.data || [];
-        if (shares.length > 0) {
-          sharesSet.add(doc.id);
-
-          // Store the shares for this document
-          setDocumentShares(prev => ({
-            ...prev,
-            [doc.id]: shares
-          }));
-        }
-      } catch (error) {
-        console.error(`Error loading shares for document ${doc.id}:`, error);
-      }
-    }
-
-    setDocumentsWithShares(sharesSet);
-  }, [documents]);
-
   useEffect(() => {
     console.log('🔍 ApprovedDoc Component - Language Status:', {
       currentLanguage,
@@ -474,12 +460,16 @@ const [isReleasing, setIsReleasing] = useState(false);
     fetchDocuments();
   }, []);
 
-  // Load shares when documents are loaded
+  // ✅ Load shares ONLY for the rows visible on the current page.
+  // Each document id is requested at most once (cached in requestedShareIds),
+  // so changing page / search / refreshing the list does not repeat the calls.
   useEffect(() => {
-    if (documents.length > 0) {
-      loadAllDocumentShares();
-    }
-  }, [documents, loadAllDocumentShares]);
+    paginatedDocuments.forEach((doc) => {
+      if (requestedShareIds.current.has(doc.id)) return;
+      requestedShareIds.current.add(doc.id);
+      fetchDocumentShares(doc.id);
+    });
+  }, [paginatedDocuments]);
 
   // Reset selected documents when documents change
   useEffect(() => {
@@ -535,32 +525,32 @@ const [isReleasing, setIsReleasing] = useState(false);
   };
 
 
-   const handlePlaceHoldClick = (headerId) => {
+  const handlePlaceHoldClick = (headerId) => {
     setSelectedHeaderId(headerId);
     setIsHoldModalOpen(true);
   };
 
   // 3. Release Hold Click
-  // 1. Jab button click ho, toh pehle Modal open karo
+  // 1. When the button is clicked, open the confirmation modal first
   const initiateReleaseHold = (holdId) => {
     setHoldToRelease(holdId);
     setIsReleaseModalOpen(true);
   };
 
-  // 2. Jab Modal ke andar "Confirm Release" click ho, tab API call karo
+  // 2. When "Release Hold" is confirmed inside the modal, call the API
   const confirmReleaseHold = async () => {
     if (!holdToRelease) return;
-    
+
     setIsReleasing(true);
     try {
       await releaseLegalHold(holdToRelease);
-      showPopup('Legal hold released successfully.', 'success'); // Aapka purana popup
+      showPopup('Legal hold released successfully.', 'success');
       setIsReleaseModalOpen(false);
       setHoldToRelease(null);
-      fetchDocuments(); // List refresh karein
+      fetchDocuments(); // refresh list
     } catch (err) {
       const msg = err.response?.data?.message || err.response?.data?.error || 'Failed to release hold.';
-      showPopup(msg, 'error'); // Error popup
+      showPopup(msg, 'error');
     } finally {
       setIsReleasing(false);
     }
@@ -1056,14 +1046,14 @@ const [isReleasing, setIsReleasing] = useState(false);
     if (!selectedDoc) return;
 
     try {
-      const branch = selectedDoc.employee?.branch?.name?.replace(/ /g, "_");
-      const department = selectedDoc.employee?.department?.name?.replace(/ /g, "_");
-      const year = file.year?.replace(/ /g, "_") || "unknown";
-      const category = selectedDoc.categoryMaster?.name?.replace(/ /g, "_") || "unknown";
-      const version = file.version;
-      const fileName = file.docName?.replace(/ /g, "_");
+      // Use the stored file path (same as openFile) - the document header
+      // does not contain branch / department / category objects.
+      const encodedPath = file.path
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/");
 
-      const fileUrl = `${API_HOST}/api/documents/download/${encodeURIComponent(branch)}/${encodeURIComponent(department)}/${encodeURIComponent(year)}/${encodeURIComponent(category)}/${encodeURIComponent(version)}/${encodeURIComponent(fileName)}?action=${action}`;
+      const fileUrl = `${API_HOST}/api/documents/download/${encodedPath}?action=${action}`;
 
       const response = await apiClient.get(fileUrl, {
         responseType: "blob",
@@ -1161,25 +1151,25 @@ const [isReleasing, setIsReleasing] = useState(false);
 
 
   const downloadQRCode = async () => {
-  try {
-    const response = await apiClient.get(
-      `/api/documents/documents/download/qr/${selectedDoc.id}`,
-      { responseType: "blob" }
-    );
+    try {
+      const response = await apiClient.get(
+        `/api/documents/documents/download/qr/${selectedDoc.id}`,
+        { responseType: "blob" }
+      );
 
-    const qrCodeUrl = window.URL.createObjectURL(response.data);
+      const qrCodeUrl = window.URL.createObjectURL(response.data);
 
-    const link = document.createElement("a");
-    link.href = qrCodeUrl;
-    link.download = `QR_Code_${selectedDoc.id}.png`;
-    link.click();
+      const link = document.createElement("a");
+      link.href = qrCodeUrl;
+      link.download = `QR_Code_${selectedDoc.id}.png`;
+      link.click();
 
-    window.URL.revokeObjectURL(qrCodeUrl);
+      window.URL.revokeObjectURL(qrCodeUrl);
 
-  } catch (error) {
-    console.error(error);
-  }
-};
+    } catch (error) {
+      console.error(error);
+    }
+  };
 
   const handlePrintReport = async (id) => {
     if (!id) return;
@@ -1401,6 +1391,7 @@ const [isReleasing, setIsReleasing] = useState(false);
 
       return shares;
     } catch (error) {
+      requestedShareIds.current.delete(documentHeaderId); // allow retry later
       console.error('Error fetching document shares:', error);
       return [];
     }
@@ -1512,6 +1503,8 @@ const [isReleasing, setIsReleasing] = useState(false);
   };
 
   const putFolderOnClipboard = (doc) => {
+    // Folder copy needs the category id, which is only available when the
+    // API sends categoryMaster. If it is missing, tell the user.
     if (!doc?.categoryMaster?.id) {
       showPopup("This record has no category (folder).", "warning");
       return;
@@ -1608,7 +1601,7 @@ const [isReleasing, setIsReleasing] = useState(false);
             ...(canMove ? [{ label: `Cut (${ctxTargets(ctxMenu.doc).length})`, onClick: () => putOnClipboard("MOVE", ctxTargets(ctxMenu.doc)) }] : []),
             { label: "Paste here…", onClick: openPaste, disabled: !clipboard },
             { separator: true },
-            { label: `Copy whole folder: ${ctxMenu.doc.categoryMaster?.name || "-"}`, onClick: () => putFolderOnClipboard(ctxMenu.doc), disabled: !ctxMenu.doc.categoryMaster },
+            { label: `Copy whole folder: ${getCategoryName(ctxMenu.doc) || "-"}`, onClick: () => putFolderOnClipboard(ctxMenu.doc), disabled: !ctxMenu.doc.categoryMaster },
           ]}
         />
       )}
@@ -1758,6 +1751,12 @@ const [isReleasing, setIsReleasing] = useState(false);
                   <AutoTranslate>Subject</AutoTranslate>
                 </th>
                 <th>
+                  <AutoTranslate>Branch</AutoTranslate>
+                </th>
+                <th>
+                  <AutoTranslate>Department</AutoTranslate>
+                </th>
+                <th>
                   <AutoTranslate>Category</AutoTranslate>
                 </th>
                 <th className="text-center">
@@ -1823,8 +1822,11 @@ const [isReleasing, setIsReleasing] = useState(false);
                       <td>{doc.title || "N/A"}</td>
                       <td>{doc.subject || "N/A"}</td>
 
+                      <td>{getBranchName(doc) || "N/A"}</td>
+                      <td>{getDepartmentName(doc) || "N/A"}</td>
+
                       <td>
-                        {doc.categoryMaster?.name || <AutoTranslate>No Category</AutoTranslate>}
+                        {getCategoryName(doc) || <AutoTranslate>No Category</AutoTranslate>}
                       </td>
 
                       <td className="text-center">
@@ -1937,7 +1939,7 @@ const [isReleasing, setIsReleasing] = useState(false);
                 })
               ) : (
                 <tr>
-                  <td colSpan={11} className="text-center">
+                  <td colSpan={15} className="text-center">
                     <AutoTranslate>No data found.</AutoTranslate>
                   </td>
                 </tr>
@@ -2073,12 +2075,12 @@ const [isReleasing, setIsReleasing] = useState(false);
                   <div className="info-card">
                     <div className="info-grid">
                       {[
-                        { label: "Branch", value: selectedDoc?.branchMaster?.name },
-                        { label: "Department", value: selectedDoc?.departmentMaster?.name },
+                        { label: "Branch", value: getBranchName(selectedDoc) },
+                        { label: "Department", value: getDepartmentName(selectedDoc) },
                         { label: "File No.", value: selectedDoc?.fileNo },
                         { label: "Title", value: selectedDoc?.title },
                         { label: "Subject", value: selectedDoc?.subject },
-                        { label: "Category", value: selectedDoc?.categoryMaster?.name || <AutoTranslate>No Category</AutoTranslate> },
+                        { label: "Category", value: getCategoryName(selectedDoc) || <AutoTranslate>No Category</AutoTranslate> },
                         { label: "Upload By", value: selectedDoc?.employee?.name },
                       ].map((item, idx) => (
                         <p key={idx} className="text-md text-gray-700">
@@ -2117,346 +2119,346 @@ const [isReleasing, setIsReleasing] = useState(false);
                   </div>
                 </div>
 
-               {/* Attached Files Section */}
-<div className="mt-8">
-  <div className="attachedWp relative">
-    <h2 className="mb-0">
-      <AutoTranslate>Attached Files</AutoTranslate>
-      <span className="text-sm font-normal text-gray-600">
-        ({selectedFiles.length} selected for trash)
-      </span>
-    </h2>
-    <div className="flex items-center gap-4">
-      <div className="form-group">
-        <input
-          type="text"
-          placeholder="Search files..."
-          value={searchFileTerm}
-          onChange={(e) => setSearchFileTerm(e.target.value)}
-          className="searchIcon"
-        />
-      </div>
-
-      {/* Share Button */}
-      <button
-        onClick={() => handleShareDocument(selectedDoc)}
-        className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors duration-200 whitespace-nowrap"
-        title="Share document"
-      >
-        <ShareIcon className="h-4 w-4" />
-        <AutoTranslate>Share</AutoTranslate>
-      </button>
-
-      {/* View Shares Button */}
-      {documentsWithShares.has(selectedDoc.id) && (
-        <button
-          onClick={() => handleViewShares(selectedDoc)}
-          className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-colors duration-200 whitespace-nowrap"
-          title="View shared access"
-        >
-          <UserGroupIcon className="h-4 w-4" />
-          <AutoTranslate>View Shares ({documentShares[selectedDoc.id]?.length || 0})</AutoTranslate>
-        </button>
-      )}
-
-      {selectedFiles.length > 0 && (
-        <button
-          onClick={handleBulkFileDelete}
-          className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors duration-200 whitespace-nowrap"
-        >
-          <TrashIcon className="h-4 w-4" />
-          <span><AutoTranslate>Move to Trash ({selectedFiles.length})</AutoTranslate></span>
-        </button>
-      )}
-    </div>
-  </div>
-
-  {loadingFiles ? (
-    <div className="flex justify-center items-center py-12">
-      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
-      <span className="ml-3 text-gray-600">
-        <AutoTranslate>Loading files...</AutoTranslate>
-      </span>
-    </div>
-  ) : selectedDoc && filteredDocFiles.length > 0 ? (
-    <div className="border border-gray-200 rounded-lg overflow-hidden">
-      {/* Desktop View Table Header - Single Checkbox */}
-      <div 
-        className="hidden md:grid bg-gray-50 text-gray-600 font-medium text-sm px-6 py-3 border-b border-gray-200"
-        style={{ 
-          gridTemplateColumns: "40px minmax(200px, 2.5fr) minmax(80px, 0.8fr) minmax(80px, 0.8fr) minmax(100px, 0.8fr) minmax(130px, 1.2fr) minmax(110px, 1fr) minmax(150px, 1.2fr) minmax(80px, 0.8fr) minmax(80px, 0.8fr)" 
-        }}
-      >
-        {/* Single Checkbox Column for Trash */}
-        <div className="text-left">
-          <input
-            type="checkbox"
-            checked={selectAllFilesChecked}
-            onChange={handleSelectAllFiles}
-            className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500 cursor-pointer"
-            title="Select all APPROVED files for trash"
-          />
-        </div>
-        
-        <span className="text-left">
-          <AutoTranslate>File Name</AutoTranslate>
-        </span>
-        <span className="text-center">
-          <AutoTranslate>Year</AutoTranslate>
-        </span>
-        <span className="text-center">
-          <AutoTranslate>Version</AutoTranslate>
-        </span>
-        <span className="text-center">
-          <AutoTranslate>Status</AutoTranslate>
-        </span>
-        <span className="text-center">
-          <AutoTranslate>Action By</AutoTranslate>
-        </span>
-        <span className="text-center">
-          <AutoTranslate>Action Date</AutoTranslate>
-        </span>
-        <span className="text-center">
-          <AutoTranslate>Reason</AutoTranslate>
-        </span>
-        <span className="text-center no-print">
-          <AutoTranslate>View</AutoTranslate>
-        </span>
-        <span className="text-center no-print">
-          <AutoTranslate>Action</AutoTranslate>
-        </span>
-      </div>
-
-      {/* File List */}
-      <div className="divide-y divide-gray-200 max-h-96 overflow-y-auto">
-        {filteredDocFiles.map((file, index) => {
-          const isSelectedForTrash = selectedFiles.some(f => f.id === file.id);
-          const canDelete = file.status === "APPROVED";
-
-          return (
-            <div key={file.id || index} className={`hover:bg-gray-50 transition-colors duration-150 ${isSelectedForTrash ? 'bg-blue-50' : ''}`}>
-              {/* Desktop View */}
-              <div 
-                className="hidden md:grid items-center px-6 py-4 text-sm"
-                style={{ 
-                  gridTemplateColumns: "40px minmax(200px, 2.5fr) minmax(80px, 0.8fr) minmax(80px, 0.8fr) minmax(100px, 0.8fr) minmax(130px, 1.2fr) minmax(110px, 1fr) minmax(150px, 1.2fr) minmax(80px, 0.8fr) minmax(80px, 0.8fr)" 
-                }}
-              >
-                {/* Single Checkbox for Trash */}
-                <div className="text-left">
-                  {canDelete ? (
-                    <input
-                      type="checkbox"
-                      checked={isSelectedForTrash}
-                      onChange={() => handleSelectFile(file)}
-                      className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500 cursor-pointer"
-                    />
-                  ) : (
-                    <span className="text-gray-300">—</span>
-                  )}
-                </div>
-                
-                {/* File Name */}
-                <div className="text-left text-gray-800 break-words">
-                  <strong>{index + 1}.</strong> {file.docName}
-                </div>
-                
-                {/* Year */}
-                <div className="text-center text-gray-700">{file.yearMaster?.name || file.year || "--"}</div>
-                
-                {/* Version */}
-                <div className="text-center text-gray-700">{file.version || "--"}</div>
-                
-                {/* Status */}
-                <div className="text-center">
-                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap
-                    ${file.status === "APPROVED" ? "bg-green-100 text-green-800" :
-                      file.status === "REJECTED" ? "bg-red-100 text-red-800" :
-                      "bg-yellow-100 text-yellow-800"}`}
-                  >
-                    {file.status || <AutoTranslate>PENDING</AutoTranslate>}
-                  </span>
-                </div>
-                
-                {/* Action By */}
-                <div className="text-center text-gray-700 truncate" title={file.approvedBy || file.updetedBy}>
-                  {file.approvedBy || file.updetedBy || "--"}
-                </div>
-                
-                {/* Action Date */}
-                <div className="text-center text-gray-700">{formatDate(file.approvedOn || file.updatedOn)}</div>
-                
-                {/* Reason */}
-                <div className="text-center text-gray-700 break-words">{file.rejectionReason || "--"}</div>
-                
-                {/* View Button */}
-                <div className="flex justify-center no-print">
-                  <button
-                    onClick={() => {
-                      setOpeningFileIndex(index);
-                      setSelectedDocFiles(file);
-                      openFile(file).finally(() => setOpeningFileIndex(null));
-                    }}
-                    disabled={openingFileIndex !== null}
-                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors duration-200 whitespace-nowrap
-                      ${openingFileIndex === index ?
-                        "bg-indigo-400 cursor-not-allowed" :
-                        "bg-indigo-600 hover:bg-indigo-700"} text-white`}
-                  >
-                    {openingFileIndex === index ? (
-                      <>
-                        <ArrowPathIcon className="h-3 w-3 animate-spin" />
-                        <AutoTranslate>
-                          {file.ltoArchived && !file.restored ? "Restoring..." : "Opening..."}
-                        </AutoTranslate>
-                      </>
-                    ) : (
-                      <>
-                        {file.ltoArchived && !file.restored ? (
-                          <ArrowPathIcon className="h-3 w-3" />
-                        ) : (
-                          <EyeIcon className="h-3 w-3" />
-                        )}
-                        <AutoTranslate>
-                          {file.ltoArchived && !file.restored ? "Restore" : "View"}
-                        </AutoTranslate>
-                      </>
-                    )}
-                  </button>
-                </div>
-                
-                {/* Action/Delete Button */}
-                <div className="flex justify-center no-print">
-                  {canDelete && (
-                    <button
-                      onClick={() => handleDeleteFile(file)}
-                      className="p-1.5 rounded-full bg-red-100 hover:bg-red-200 transition-colors duration-200"
-                      title="Move to Trash"
-                    >
-                      <TrashIcon className="h-4 w-4 text-red-600" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Mobile View */}
-              <div className="md:hidden p-4">
-                <div className="flex justify-between items-start mb-3">
-                  <div className="flex-1 min-w-0">
-                    {/* Single Checkbox for Mobile */}
-                    {canDelete && (
-                      <label className="flex items-center gap-2 mb-2 text-xs text-gray-500">
+                {/* Attached Files Section */}
+                <div className="mt-8">
+                  <div className="attachedWp relative">
+                    <h2 className="mb-0">
+                      <AutoTranslate>Attached Files</AutoTranslate>
+                      <span className="text-sm font-normal text-gray-600">
+                        ({selectedFiles.length} selected for trash)
+                      </span>
+                    </h2>
+                    <div className="flex items-center gap-4">
+                      <div className="form-group">
                         <input
-                          type="checkbox"
-                          checked={isSelectedForTrash}
-                          onChange={() => handleSelectFile(file)}
-                          className="h-4 w-4 text-indigo-600 rounded border-gray-300"
+                          type="text"
+                          placeholder="Search files..."
+                          value={searchFileTerm}
+                          onChange={(e) => setSearchFileTerm(e.target.value)}
+                          className="searchIcon"
                         />
-                        <span>Select for Trash</span>
-                      </label>
-                    )}
-                    <p className="text-gray-800 font-medium break-words">
-                      <strong>{index + 1}.</strong> {file.docName}
-                    </p>
+                      </div>
+
+                      {/* Share Button */}
+                      <button
+                        onClick={() => handleShareDocument(selectedDoc)}
+                        className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors duration-200 whitespace-nowrap"
+                        title="Share document"
+                      >
+                        <ShareIcon className="h-4 w-4" />
+                        <AutoTranslate>Share</AutoTranslate>
+                      </button>
+
+                      {/* View Shares Button */}
+                      {documentsWithShares.has(selectedDoc.id) && (
+                        <button
+                          onClick={() => handleViewShares(selectedDoc)}
+                          className="flex items-center gap-2 px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-colors duration-200 whitespace-nowrap"
+                          title="View shared access"
+                        >
+                          <UserGroupIcon className="h-4 w-4" />
+                          <AutoTranslate>View Shares ({documentShares[selectedDoc.id]?.length || 0})</AutoTranslate>
+                        </button>
+                      )}
+
+                      {selectedFiles.length > 0 && (
+                        <button
+                          onClick={handleBulkFileDelete}
+                          className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors duration-200 whitespace-nowrap"
+                        >
+                          <TrashIcon className="h-4 w-4" />
+                          <span><AutoTranslate>Move to Trash ({selectedFiles.length})</AutoTranslate></span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ml-2
+
+                  {loadingFiles ? (
+                    <div className="flex justify-center items-center py-12">
+                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
+                      <span className="ml-3 text-gray-600">
+                        <AutoTranslate>Loading files...</AutoTranslate>
+                      </span>
+                    </div>
+                  ) : selectedDoc && filteredDocFiles.length > 0 ? (
+                    <div className="border border-gray-200 rounded-lg overflow-hidden">
+                      {/* Desktop View Table Header - Single Checkbox */}
+                      <div
+                        className="hidden md:grid bg-gray-50 text-gray-600 font-medium text-sm px-6 py-3 border-b border-gray-200"
+                        style={{
+                          gridTemplateColumns: "40px minmax(200px, 2.5fr) minmax(80px, 0.8fr) minmax(80px, 0.8fr) minmax(100px, 0.8fr) minmax(130px, 1.2fr) minmax(110px, 1fr) minmax(150px, 1.2fr) minmax(80px, 0.8fr) minmax(80px, 0.8fr)"
+                        }}
+                      >
+                        {/* Single Checkbox Column for Trash */}
+                        <div className="text-left">
+                          <input
+                            type="checkbox"
+                            checked={selectAllFilesChecked}
+                            onChange={handleSelectAllFiles}
+                            className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500 cursor-pointer"
+                            title="Select all APPROVED files for trash"
+                          />
+                        </div>
+
+                        <span className="text-left">
+                          <AutoTranslate>File Name</AutoTranslate>
+                        </span>
+                        <span className="text-center">
+                          <AutoTranslate>Year</AutoTranslate>
+                        </span>
+                        <span className="text-center">
+                          <AutoTranslate>Version</AutoTranslate>
+                        </span>
+                        <span className="text-center">
+                          <AutoTranslate>Status</AutoTranslate>
+                        </span>
+                        <span className="text-center">
+                          <AutoTranslate>Action By</AutoTranslate>
+                        </span>
+                        <span className="text-center">
+                          <AutoTranslate>Action Date</AutoTranslate>
+                        </span>
+                        <span className="text-center">
+                          <AutoTranslate>Reason</AutoTranslate>
+                        </span>
+                        <span className="text-center no-print">
+                          <AutoTranslate>View</AutoTranslate>
+                        </span>
+                        <span className="text-center no-print">
+                          <AutoTranslate>Action</AutoTranslate>
+                        </span>
+                      </div>
+
+                      {/* File List */}
+                      <div className="divide-y divide-gray-200 max-h-96 overflow-y-auto">
+                        {filteredDocFiles.map((file, index) => {
+                          const isSelectedForTrash = selectedFiles.some(f => f.id === file.id);
+                          const canDelete = file.status === "APPROVED";
+
+                          return (
+                            <div key={file.id || index} className={`hover:bg-gray-50 transition-colors duration-150 ${isSelectedForTrash ? 'bg-blue-50' : ''}`}>
+                              {/* Desktop View */}
+                              <div
+                                className="hidden md:grid items-center px-6 py-4 text-sm"
+                                style={{
+                                  gridTemplateColumns: "40px minmax(200px, 2.5fr) minmax(80px, 0.8fr) minmax(80px, 0.8fr) minmax(100px, 0.8fr) minmax(130px, 1.2fr) minmax(110px, 1fr) minmax(150px, 1.2fr) minmax(80px, 0.8fr) minmax(80px, 0.8fr)"
+                                }}
+                              >
+                                {/* Single Checkbox for Trash */}
+                                <div className="text-left">
+                                  {canDelete ? (
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelectedForTrash}
+                                      onChange={() => handleSelectFile(file)}
+                                      className="h-4 w-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500 cursor-pointer"
+                                    />
+                                  ) : (
+                                    <span className="text-gray-300">—</span>
+                                  )}
+                                </div>
+
+                                {/* File Name */}
+                                <div className="text-left text-gray-800 break-words">
+                                  <strong>{index + 1}.</strong> {file.docName}
+                                </div>
+
+                                {/* Year */}
+                                <div className="text-center text-gray-700">{file.yearMaster?.name || file.year || "--"}</div>
+
+                                {/* Version */}
+                                <div className="text-center text-gray-700">{file.version || "--"}</div>
+
+                                {/* Status */}
+                                <div className="text-center">
+                                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap
                     ${file.status === "APPROVED" ? "bg-green-100 text-green-800" :
-                      file.status === "REJECTED" ? "bg-red-100 text-red-800" :
-                      "bg-yellow-100 text-yellow-800"}`}
-                  >
-                    {file.status || <AutoTranslate>PENDING</AutoTranslate>}
-                  </span>
-                </div>
+                                      file.status === "REJECTED" ? "bg-red-100 text-red-800" :
+                                        "bg-yellow-100 text-yellow-800"}`}
+                                  >
+                                    {file.status || <AutoTranslate>PENDING</AutoTranslate>}
+                                  </span>
+                                </div>
 
-                <div className="grid grid-cols-2 gap-3 text-sm mt-3">
-                  <div>
-                    <p className="text-xs text-gray-500"><AutoTranslate>Year</AutoTranslate></p>
-                    <p className="text-gray-700">{file.yearMaster?.name || file.year || "--"}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500"><AutoTranslate>Version</AutoTranslate></p>
-                    <p className="text-gray-700">{file.version || "--"}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500"><AutoTranslate>Action By</AutoTranslate></p>
-                    <p className="text-gray-700 truncate" title={file.approvedBy || file.updetedBy}>
-                      {file.approvedBy || file.updetedBy || "--"}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500"><AutoTranslate>Action Date</AutoTranslate></p>
-                    <p className="text-gray-700">{formatDate(file.approvedOn || file.updatedOn)}</p>
-                  </div>
-                  <div className="col-span-2">
-                    <p className="text-xs text-gray-500"><AutoTranslate>Reason</AutoTranslate></p>
-                    <p className="text-gray-700 break-words">{file.rejectionReason || "--"}</p>
-                  </div>
-                </div>
+                                {/* Action By */}
+                                <div className="text-center text-gray-700 truncate" title={file.approvedBy || file.updetedBy}>
+                                  {file.approvedBy || file.updetedBy || "--"}
+                                </div>
 
-                <div className="mt-4 flex justify-between items-center gap-3">
-                  <button
-                    onClick={() => {
-                      setOpeningFileIndex(index);
-                      setSelectedDocFiles(file);
-                      openFile(file).finally(() => setOpeningFileIndex(null));
-                    }}
-                    disabled={openingFileIndex !== null}
-                    className={`flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors duration-200
+                                {/* Action Date */}
+                                <div className="text-center text-gray-700">{formatDate(file.approvedOn || file.updatedOn)}</div>
+
+                                {/* Reason */}
+                                <div className="text-center text-gray-700 break-words">{file.rejectionReason || "--"}</div>
+
+                                {/* View Button */}
+                                <div className="flex justify-center no-print">
+                                  <button
+                                    onClick={() => {
+                                      setOpeningFileIndex(index);
+                                      setSelectedDocFiles(file);
+                                      openFile(file).finally(() => setOpeningFileIndex(null));
+                                    }}
+                                    disabled={openingFileIndex !== null}
+                                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors duration-200 whitespace-nowrap
                       ${openingFileIndex === index ?
-                        "bg-indigo-400 cursor-not-allowed" :
-                        "bg-indigo-600 hover:bg-indigo-700"} text-white`}
-                  >
-                    {openingFileIndex === index ? (
-                      <>
-                        <ArrowPathIcon className="h-4 w-4 animate-spin" />
-                        <AutoTranslate>
-                          {file.ltoArchived && !file.restored ? "Restoring..." : "Opening..."}
-                        </AutoTranslate>
-                      </>
-                    ) : (
-                      <>
-                        {file.ltoArchived && !file.restored ? (
-                          <ArrowPathIcon className="h-4 w-4" />
-                        ) : (
-                          <EyeIcon className="h-4 w-4" />
-                        )}
-                        <AutoTranslate>
-                          {file.ltoArchived && !file.restored ? "Restore" : "View File"}
-                        </AutoTranslate>
-                      </>
-                    )}
-                  </button>
+                                        "bg-indigo-400 cursor-not-allowed" :
+                                        "bg-indigo-600 hover:bg-indigo-700"} text-white`}
+                                  >
+                                    {openingFileIndex === index ? (
+                                      <>
+                                        <ArrowPathIcon className="h-3 w-3 animate-spin" />
+                                        <AutoTranslate>
+                                          {file.ltoArchived && !file.restored ? "Restoring..." : "Opening..."}
+                                        </AutoTranslate>
+                                      </>
+                                    ) : (
+                                      <>
+                                        {file.ltoArchived && !file.restored ? (
+                                          <ArrowPathIcon className="h-3 w-3" />
+                                        ) : (
+                                          <EyeIcon className="h-3 w-3" />
+                                        )}
+                                        <AutoTranslate>
+                                          {file.ltoArchived && !file.restored ? "Restore" : "View"}
+                                        </AutoTranslate>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
 
-                  {canDelete && (
-                    <button
-                      onClick={() => handleDeleteFile(file)}
-                      className="p-2 rounded-lg bg-red-100 hover:bg-red-200 transition-colors duration-200"
-                      title="Move to Trash"
-                    >
-                      <TrashIcon className="h-5 w-5 text-red-600" />
-                    </button>
+                                {/* Action/Delete Button */}
+                                <div className="flex justify-center no-print">
+                                  {canDelete && (
+                                    <button
+                                      onClick={() => handleDeleteFile(file)}
+                                      className="p-1.5 rounded-full bg-red-100 hover:bg-red-200 transition-colors duration-200"
+                                      title="Move to Trash"
+                                    >
+                                      <TrashIcon className="h-4 w-4 text-red-600" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Mobile View */}
+                              <div className="md:hidden p-4">
+                                <div className="flex justify-between items-start mb-3">
+                                  <div className="flex-1 min-w-0">
+                                    {/* Single Checkbox for Mobile */}
+                                    {canDelete && (
+                                      <label className="flex items-center gap-2 mb-2 text-xs text-gray-500">
+                                        <input
+                                          type="checkbox"
+                                          checked={isSelectedForTrash}
+                                          onChange={() => handleSelectFile(file)}
+                                          className="h-4 w-4 text-indigo-600 rounded border-gray-300"
+                                        />
+                                        <span>Select for Trash</span>
+                                      </label>
+                                    )}
+                                    <p className="text-gray-800 font-medium break-words">
+                                      <strong>{index + 1}.</strong> {file.docName}
+                                    </p>
+                                  </div>
+                                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ml-2
+                    ${file.status === "APPROVED" ? "bg-green-100 text-green-800" :
+                                      file.status === "REJECTED" ? "bg-red-100 text-red-800" :
+                                        "bg-yellow-100 text-yellow-800"}`}
+                                  >
+                                    {file.status || <AutoTranslate>PENDING</AutoTranslate>}
+                                  </span>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3 text-sm mt-3">
+                                  <div>
+                                    <p className="text-xs text-gray-500"><AutoTranslate>Year</AutoTranslate></p>
+                                    <p className="text-gray-700">{file.yearMaster?.name || file.year || "--"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-xs text-gray-500"><AutoTranslate>Version</AutoTranslate></p>
+                                    <p className="text-gray-700">{file.version || "--"}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-xs text-gray-500"><AutoTranslate>Action By</AutoTranslate></p>
+                                    <p className="text-gray-700 truncate" title={file.approvedBy || file.updetedBy}>
+                                      {file.approvedBy || file.updetedBy || "--"}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-xs text-gray-500"><AutoTranslate>Action Date</AutoTranslate></p>
+                                    <p className="text-gray-700">{formatDate(file.approvedOn || file.updatedOn)}</p>
+                                  </div>
+                                  <div className="col-span-2">
+                                    <p className="text-xs text-gray-500"><AutoTranslate>Reason</AutoTranslate></p>
+                                    <p className="text-gray-700 break-words">{file.rejectionReason || "--"}</p>
+                                  </div>
+                                </div>
+
+                                <div className="mt-4 flex justify-between items-center gap-3">
+                                  <button
+                                    onClick={() => {
+                                      setOpeningFileIndex(index);
+                                      setSelectedDocFiles(file);
+                                      openFile(file).finally(() => setOpeningFileIndex(null));
+                                    }}
+                                    disabled={openingFileIndex !== null}
+                                    className={`flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors duration-200
+                      ${openingFileIndex === index ?
+                                        "bg-indigo-400 cursor-not-allowed" :
+                                        "bg-indigo-600 hover:bg-indigo-700"} text-white`}
+                                  >
+                                    {openingFileIndex === index ? (
+                                      <>
+                                        <ArrowPathIcon className="h-4 w-4 animate-spin" />
+                                        <AutoTranslate>
+                                          {file.ltoArchived && !file.restored ? "Restoring..." : "Opening..."}
+                                        </AutoTranslate>
+                                      </>
+                                    ) : (
+                                      <>
+                                        {file.ltoArchived && !file.restored ? (
+                                          <ArrowPathIcon className="h-4 w-4" />
+                                        ) : (
+                                          <EyeIcon className="h-4 w-4" />
+                                        )}
+                                        <AutoTranslate>
+                                          {file.ltoArchived && !file.restored ? "Restore" : "View File"}
+                                        </AutoTranslate>
+                                      </>
+                                    )}
+                                  </button>
+
+                                  {canDelete && (
+                                    <button
+                                      onClick={() => handleDeleteFile(file)}
+                                      className="p-2 rounded-lg bg-red-100 hover:bg-red-200 transition-colors duration-200"
+                                      title="Move to Trash"
+                                    >
+                                      <TrashIcon className="h-5 w-5 text-red-600" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-center py-12 border border-dashed border-gray-300 rounded-lg">
+                      <DocumentIcon className="h-12 w-12 mx-auto text-gray-300 mb-3" />
+                      <p className="text-gray-500">
+                        <AutoTranslate>No attached files found</AutoTranslate>
+                      </p>
+                      {searchFileTerm && (
+                        <p className="text-sm text-gray-400 mt-1">
+                          <AutoTranslate>Try adjusting your search term</AutoTranslate>
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  ) : (
-    <div className="text-center py-12 border border-dashed border-gray-300 rounded-lg">
-      <DocumentIcon className="h-12 w-12 mx-auto text-gray-300 mb-3" />
-      <p className="text-gray-500">
-        <AutoTranslate>No attached files found</AutoTranslate>
-      </p>
-      {searchFileTerm && (
-        <p className="text-sm text-gray-400 mt-1">
-          <AutoTranslate>Try adjusting your search term</AutoTranslate>
-        </p>
-      )}
-    </div>
-  )}
-</div>
 
               </div>
             </div>
@@ -3220,11 +3222,11 @@ const [isReleasing, setIsReleasing] = useState(false);
       )}
 
       <LegalHoldModal
-  isOpen={isHoldModalOpen}
-  onClose={() => setIsHoldModalOpen(false)}   
-  headerId={selectedHeaderId}
-  onSuccess={fetchDocuments}
-/>
+        isOpen={isHoldModalOpen}
+        onClose={() => setIsHoldModalOpen(false)}
+        headerId={selectedHeaderId}
+        onSuccess={fetchDocuments}
+      />
 
       {/* ================= RELEASE LEGAL HOLD CONFIRMATION MODAL ================= */}
       {isReleaseModalOpen && (
@@ -3236,10 +3238,10 @@ const [isReleasing, setIsReleasing] = useState(false);
                 <h2><AutoTranslate>Release Legal Hold</AutoTranslate></h2>
               </div>
               <div className="headerRight">
-                <button 
-                  className="closeBtn" 
-                  onClick={() => !isReleasing && setIsReleaseModalOpen(false)} 
-                  disabled={isReleasing} 
+                <button
+                  className="closeBtn"
+                  onClick={() => !isReleasing && setIsReleaseModalOpen(false)}
+                  disabled={isReleasing}
                   title="Close"
                 >
                   <MdOutlineClose />
@@ -3250,7 +3252,7 @@ const [isReleasing, setIsReleasing] = useState(false);
             {/* Modal Body */}
             <div className="modal-body">
               <div className="bodyScroller print:overflow-visible print:max-h-none">
-                
+
                 <div className="flex items-start mb-4">
                   <ExclamationTriangleIcon className="h-6 w-6 text-yellow-500 mr-3 mt-1 flex-shrink-0" />
                   <p className="text-gray-700">
@@ -3276,9 +3278,8 @@ const [isReleasing, setIsReleasing] = useState(false);
                   <button
                     onClick={confirmReleaseHold}
                     disabled={isReleasing}
-                    className={`px-4 py-2 rounded-md text-white ${
-                      isReleasing ? 'bg-gray-400 cursor-not-allowed' : 'bg-red-600 hover:bg-red-700'
-                    } transition-colors flex items-center`}
+                    className={`px-4 py-2 rounded-md text-white ${isReleasing ? 'bg-gray-400 cursor-not-allowed' : 'bg-red-600 hover:bg-red-700'
+                      } transition-colors flex items-center`}
                   >
                     {isReleasing ? (
                       <>
@@ -3293,7 +3294,7 @@ const [isReleasing, setIsReleasing] = useState(false);
                     )}
                   </button>
                 </div>
-                
+
               </div>
             </div>
           </div>
